@@ -4,7 +4,7 @@ Servidor para jugar al ajedrez por Internet entre dos personas, desde un navegad
 [esp32-chess](https://github.com/reasol-edu/esp32-chess).
 
 Estado: **propuesta, sin código todavía**. Fecha: 24-12-2026.
-Lo marcado con ➕ no estaba en la petición: son añadidos o reglas que hay que confirmar.
+Lo marcado con ➕ no estaba en la petición y sigue sin confirmar expresamente.
 
 ## 1. Qué es
 
@@ -16,7 +16,9 @@ El chat se descarta a propósito: juegan menores y obligaría a moderar.
 
 ## 2. Tecnología
 
-| | Go (recomendada) | Symfony + FrankenPHP (como nexo-fp) |
+Decidido: **Go**. La comparación que se hizo:
+
+| | Go | Symfony + FrankenPHP (como nexo-fp) |
 |---|---|---|
 | Entrega | un solo archivo, sin instalar nada | carpeta con PHP, DLL y scripts de arranque |
 | Mac con Intel | sí | no hay binario oficial reciente |
@@ -64,14 +66,14 @@ Por Internet, siempre HTTPS. Sin HTTPS solo se admiten direcciones de red local,
 - **Invitado:** elige nombre y entra. Se le reconoce por el navegador o la pantalla; si borra los datos, pierde el acceso a sus partidas.
   En el lobby lleva la etiqueta «invitado», para que nadie se haga pasar por un usuario.
 - **Usuario:** nombre de acceso, contraseña y nombre visible de hasta 10 caracteres (el límite de la pantalla). No se pide correo.
-- **Altas:** las hace el administrador. ➕ El registro libre existe como opción, apagada de fábrica.
+- **Altas:** las hace solo el administrador; no hay registro libre.
 - **Contraseña olvidada:** el administrador genera una provisional, que hay que cambiar al entrar.
 - **Primer arranque:** un asistente crea el administrador y pregunta si se admiten invitados. Pide un código que solo aparece en la
   ventana del programa, para que no se adelante alguien desde Internet. Hay una orden de consola para recuperar el acceso.
 
 **Panel de administración:** crear, editar, bloquear y borrar usuarios; cambiar contraseñas; cerrar sesiones; desvincular pantallas;
 permitir o denegar invitados; ver y cerrar partidas; descargar una copia de seguridad.
-➕ Alta de una clase entera pegando una lista o un CSV.
+Alta de una clase entera pegando una lista o un CSV.
 
 **Al denegar invitados** no entra ninguno nuevo; los que están jugando acaban su partida. ➕ Un botón aparte los expulsa ya.
 
@@ -84,7 +86,7 @@ permitir o denegar invitados; ver y cerrar partidas; descargar una copia de segu
 - Reloj: sin reloj, 3, 5, 10 o 15 minutos, los que ya conoce la pantalla.
 - Quién puede mirar: **nadie** (de fábrica), **usuarios** o **todos**, invitados incluidos.
 - Quién puede jugar: todos o solo usuarios.
-- ➕ «Solo con enlace»: no sale en el lobby y se comparte un código corto. Sirve para jugar con una persona concreta.
+- «Solo con código»: no sale en el lobby y se comparte un código corto, también como enlace. Sirve para jugar con una persona concreta.
 
 Quien pulsa *Unirse* entra directamente; el primero se queda el sitio.
 
@@ -105,18 +107,29 @@ buscando rival ──se une alguien──► en curso ──mate, tablas, rendic
 | Pasan 60 s | **suspendida**: el otro puede irse al lobby y empezar otra |
 | Vuelve uno solo | espera en el tablero; al otro le sale el aviso «Ana te espera» si está en el lobby |
 | Están los dos | se reanuda con los relojes como estaban |
-| ➕ Uno falta 7 días | el que sí ha vuelto puede darla por ganada o anularla |
-| ➕ Nadie vuelve en 30 días | se anula |
+| Uno falta 7 días | el que sí ha vuelto puede darla por ganada o anularla |
+| Nadie vuelve en 30 días | se anula |
 | Se cierra o reinicia el servidor | las partidas en curso se recuperan como suspendidas, sin gastar reloj |
 | El creador se va antes de que llegue nadie | a los 60 s la partida desaparece del lobby |
 
-➕ Para que cortar la conexión no sirva para ganar tiempo a pensar, a partir del tercer corte de la misma persona en una partida el
+Para que cortar la conexión no sirva para ganar tiempo a pensar, a partir del tercer corte de la misma persona en una partida el
 reloj deja de pararse.
+
+El administrador puede cambiar estos valores:
+
+| Ajuste | De fábrica | Admite |
+|---|---|---|
+| Espera antes de suspender | 60 s | de 15 s a 10 min |
+| Ausencia para poder ganarla o anularla | 7 días | de 1 a 90 días, o nunca |
+| Abandono de los dos hasta anularla | 30 días | de 1 a 365 días, o nunca |
+| Corte a partir del cual el reloj no se para | el tercero | del 1.º al 20.º, o sin límite |
+
+Cada partida se queda con los valores que había al crearla: cambiarlos no altera las que ya están empezadas.
 
 ➕ Cada persona tiene como mucho una partida buscando rival o en curso, y hasta 10 suspendidas.
 
 Se conservan de la red local: pedir deshacer (el rival acepta o no), rendirse y revancha con los colores cambiados.
-➕ Se añade ofrecer tablas, primero en la web.
+Se añade ofrecer tablas, primero en la web.
 
 ### Lobby
 1. **Mis partidas**, arriba y solo si las hay: la que tengo a medias y las suspendidas, con *Continuar*.
@@ -181,9 +194,9 @@ probado en la pantalla. Cambios respecto a la red local:
 - `users`: acceso, nombre visible, contraseña cifrada (Argon2id), papel, bloqueado.
 - `sessions` y `devices`: solo el resumen de la clave, nunca la clave; caducidad y último uso.
 - `guests`: nombre y última visita. Se borran a los 30 días sin partidas pendientes.
-- `games`: jugadores, opciones, estado, resultado, relojes y fechas.
+- `games`: jugadores, opciones, reglas de cortes, estado, resultado, relojes y fechas.
 - `moves`: partida, número, jugada y tiempo restante.
-- `settings`: invitados, registro, nombre del servidor.
+- `settings`: invitados, reglas de cortes, nombre del servidor.
 
 Cada jugada se guarda antes de confirmarla. ➕ Copia diaria automática; se conservan 7. Al actualizar, la base de datos se convierte
 sola tras hacer una copia, y un programa más antiguo se niega a abrirla.
@@ -218,8 +231,8 @@ Cada fase acaba en algo que se puede usar, con sus pruebas, un commit por cambio
 |---|---|---|
 | **0. Prueba de riesgos** | servidor mínimo con HTTPS y firmware de prueba | la placa juega 90 jugadas por HTTPS sin errores; medidos memoria, tiempo por jugada y reconexión |
 | **1. Jugar** | reglas, partidas, relojes, SQLite, invitados y web en móvil y ordenador | dos navegadores acaban una partida, y otra sobrevive a cerrar el servidor |
-| **2. Lobby y cortes** | lobby completo, suspender y retomar, mirar, solo con enlace, revancha | pasan todas las situaciones de la tabla de estados |
-| **3. Usuarios** | asistente inicial, acceso, administración, permisos, historial y PGN | cada permiso de la tabla tiene su prueba, también saltándose la página |
+| **2. Lobby y cortes** | lobby completo, suspender y retomar, mirar, partida con código, tablas, revancha | pasan todas las situaciones de la tabla de estados |
+| **3. Usuarios** | asistente inicial, acceso, administración, reglas de cortes configurables, alta de una clase, permisos, historial y PGN | cada permiso de la tabla tiene su prueba, también saltándose la página |
 | **4. Publicable** | HTTPS automático, modo proxy, copias, paquetes, Docker, manual | el paquete arranca en los tres sistemas desde cero → **edu-chess 0.1.0** |
 | **5. Pantallas** | vincular, lobby y juego en el firmware | partida pantalla–navegador y pantalla–pantalla por Internet → **esp32-chess 0.5.0** |
 
@@ -239,8 +252,12 @@ la vez; páginas con navegador real en tamaño de móvil y de ordenador; carga c
 | Redes de centros que cortan conexiones largas | latidos y reconexión; probarlo en un centro real |
 | Datos de menores si lo usa un centro | recoger lo mínimo; la decisión legal es del centro |
 
-## 13. Decisiones pendientes
+## 13. Decisiones
 
-1. ¿Go o Symfony + FrankenPHP? Recomendada: Go.
-2. ¿Dónde se va a alojar primero? No bloquea las fases 1 a 3, pero decide qué modo se prueba antes.
-3. ¿Valen las reglas de los cortes (60 s, 7 días, 30 días y el límite de tres)?
+Tomadas el 25-12-2026:
+
+1. **Go.**
+2. **Alojamiento sin decidir:** se empieza en la red local. El modo con dominio y el modo proxy se hacen en la fase 4; conviene saber
+   dónde irá antes de llegar a ella.
+3. **Reglas de los cortes:** las propuestas, configurables por el administrador.
+4. **Añadidos:** partida con código, ofrecer tablas y alta de una clase. Sin registro libre.
