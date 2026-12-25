@@ -1,0 +1,118 @@
+// Prueba con navegadores de verdad: Ana en un ordenador y Luis en un móvil. node test/e2e.js [carpeta de capturas]
+// Necesita Go, Chrome y puppeteer (npm i -g puppeteer).
+const { execSync, spawn } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
+const load = m => { try { return require(m); } catch { return require(path.join(execSync('npm root -g').toString().trim(), m)); } };
+const pp = load('puppeteer'), ROOT = path.resolve(__dirname, '..'), OUT = process.argv[2] || '';
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'edu-chess-')), PORT = 8190, URL = `http://localhost:${PORT}/`, BIN = path.join(TMP, 'edu-chess' + (process.platform === 'win32' ? '.exe' : ''));
+const zz = ms => new Promise(r => setTimeout(r, ms));
+const DESK = { width: 1100, height: 720 }, PHONE = { width: 360, height: 640, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
+let srv, br, n = 0;
+const ok = (c, t) => { if (!c) throw new Error('FALLO: ' + t); n++; console.log('  ok', t); };
+
+async function serve() {
+  srv = spawn(BIN, ['-addr', `localhost:${PORT}`, '-data', path.join(TMP, 'datos')], { stdio: ['ignore', 'ignore', 'inherit'] });
+  for (let i = 0; i < 60; i++) { try { if ((await fetch(URL)).ok) return; } catch {} await zz(100); }
+  throw new Error('el servidor no arranca');
+}
+const bad = [];
+async function person(name, vp) {
+  const p = await (await br.createBrowserContext()).newPage();
+  await p.setViewport(vp);
+  p.on('pageerror', e => bad.push(name + ': ' + e.message));
+  p.on('console', m => { if (m.type() === 'error' && !/ERR_|Failed to load|EventSource/.test(m.text())) bad.push(name + ': ' + m.text()); });
+  await p.goto(URL);
+  await p.waitForSelector('#gate:not([hidden])');
+  await p.type('#name', name);
+  await p.click('#enter');
+  await p.waitForSelector('#lobby:not([hidden])');
+  return p;
+}
+const text = (p, s) => p.$eval(s, e => e.textContent);
+const until = (p, s, rx, t = 8000) => p.waitForFunction((s, r) => new RegExp(r).test(document.querySelector(s).textContent), { timeout: t }, s, rx).catch(async () => { throw new Error(`no llega «${rx}» a ${s}: «${await text(p, s)}»`); });
+async function touch(p, sq) {
+  await p.evaluate(() => scrollTo(0, 0));
+  const b = await (await p.$('#board')).boundingBox(), flip = await p.evaluate(() => down());
+  let x = sq.charCodeAt(0) - 97, y = 8 - sq[1];
+  if (flip) { x = 7 - x; y = 7 - y; }
+  await p.mouse.click(b.x + (x + .5) * b.width / 8, b.y + (y + .5) * b.height / 8);
+}
+async function move(p, u) {
+  await until(p, '#status', 'Te toca');
+  await touch(p, u.slice(0, 2)); await touch(p, u.slice(2, 4));
+  if (u[4]) { await p.waitForSelector('#promo:not([hidden])'); await p.click(`#promo button[aria-label="${{ q: 'Dama', n: 'Caballo' }[u[4]]}"]`); }
+  await p.waitForFunction(u => S.m && S.m.startsWith(u + ' ') && !pend, { timeout: 5000 }, u).catch(async () => { await shot(p, 'fallo'); throw new Error('no entra ' + u + ': ' + await p.evaluate(() => JSON.stringify({ S, sel, pend, view, promo: !document.getElementById('promo').hidden }))); });
+}
+const shot = (p, name) => OUT && p.screenshot({ path: path.join(OUT, name + '.png') });
+const fits = p => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+
+async function create(p, color, min) {
+  await p.click('#create');
+  await p.click(`input[name=color][value="${color}"]`); await p.click(`input[name=min][value="${min}"]`);
+  await shot(p, 'nueva'); await p.click('#donew');
+  await until(p, '#status', 'Esperando rival');
+}
+async function joinFirst(p, who) {
+  await until(p, '#open', who);
+  await zz(100); await shot(p, 'lobby');
+  await p.click('#open li button');
+  await p.waitForSelector('#game:not([hidden])');
+}
+
+(async () => {
+  execSync(`go build -o "${BIN}" ./cmd/edu-chess`, { cwd: ROOT, stdio: 'inherit' });
+  await serve();
+  br = await pp.launch({ headless: true, executablePath: process.env.CHROME || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined), args: process.env.CI ? ['--no-sandbox'] : [] });
+  const [ana, luis] = await Promise.all([person('Ana', DESK), person('Luis', PHONE)]);
+  await shot(ana, 'vacio');
+
+  // Una partida entera
+  await create(ana, 1, 5); await zz(200); await shot(ana, 'esperando');
+  await joinFirst(luis, 'Ana');
+  for (const [i, u] of 'e2e4 e7e5 f1c4 b8c6 d1h5 g8f6'.split(' ').entries()) await move(i % 2 ? luis : ana, u);
+  await until(ana, '#status', 'Te toca');
+  await touch(ana, 'h5'); await zz(400); await shot(ana, 'jugando'); await touch(ana, 'h5');
+  await zz(100); await shot(luis, 'jugando-movil');
+  ok(await fits(ana) && await fits(luis), 'cabe a lo ancho en los dos');
+  await move(ana, 'h5f7');
+  await Promise.all([until(ana, '#status', 'mate! ¡Has ganado!'), until(luis, '#status', 'mate! Gana Ana')]);
+  ok(await luis.$eval('#moves', e => e.textContent) === '1.e4e52.Ac4Cc63.Dh5Cf64.Dxf7#', 'mate, y la lista de jugadas en español');
+  await zz(400); await shot(luis, 'final');
+  await luis.click('#prev'); ok(/Repasando: jugada 6 de 7/.test(await text(luis, '#status')), 'se puede repasar'); await luis.click('#live');
+  await Promise.all([ana, luis].map(p => p.click('#leave')));
+  await until(ana, '#open', 'nadie busca rival');
+
+  // Otra, con el servidor cayéndose a medias (sin avisar) y volviendo
+  await create(luis, 1, 10); await joinFirst(ana, 'Luis');
+  await move(luis, 'e2e4'); await move(ana, 'd7d5'); await zz(1500);
+  const before = await luis.evaluate(() => S.left[0]);
+  srv.kill('SIGKILL'); await zz(300);
+  await until(luis, '#net', 'Sin conexión', 12000);
+  await shot(luis, 'sin-conexion');
+  await zz(2000); await serve();
+  await Promise.all([until(luis, '#status', 'Te toca', 15000), luis.waitForFunction(() => es && S.here[0] && S.here[1] && S.run && document.getElementById('net').hidden, { timeout: 15000 })]);
+  ok(await luis.evaluate(() => S.n) === 2, 'tras matar el servidor, la partida sigue donde estaba');
+  const after = await luis.evaluate(() => S.left[0]);
+  ok(after > before - 1000, `sin gastar reloj (${before} -> ${after})`);
+  await move(luis, 'e4d5'); await move(ana, 'c7c6');
+
+  // Deshacer
+  await ana.click('#undo'); await luis.waitForSelector('#ask:not([hidden])'); await zz(100); await shot(luis, 'deshacer');
+  await luis.click('#askyes'); await until(ana, '#status', 'Te toca');
+  ok(await ana.evaluate(() => S.n === 3 && M.length === 3), 'deshacer');
+  await move(ana, 'c7c6');
+  // Recargar y volver a entrar desde el lobby
+  await ana.reload(); await until(ana, '#status', 'Le toca a Luis');
+  await move(luis, 'd5c6'); await move(ana, 'a7a6'); await move(luis, 'c6b7'); await move(ana, 'a6a5');
+  await move(luis, 'b7a8q'); ok(await ana.evaluate(() => S.b[0]) === 'Q' || await ana.waitForFunction(() => S.b[0] === 'Q'), 'coronar');
+  await ana.click('#leave'); await until(ana, '#mine', 'Contra Luis'); await zz(100); await shot(ana, 'mis-partidas');
+  await until(luis, '#note', 'Se ha cortado', 10000); await shot(luis, 'cortado');
+  ok(await luis.evaluate(() => !S.run), 'si el rival se va, el reloj se para');
+  await ana.click('#mine li button'); await until(luis, '#note', '^$');
+  // Girado el móvil
+  await luis.setViewport({ width: 740, height: 360, deviceScaleFactor: 2, isMobile: true, hasTouch: true }); await zz(400); await shot(luis, 'apaisado');
+  ok(await fits(luis), 'cabe con el móvil apaisado');
+  await luis.click('#resign'); await zz(150); ok(/Seguro/.test(await text(luis, '#resign')), 'rendirse pide confirmación'); await luis.click('#resign');
+  await until(ana, '#status', 'Luis se rinde. ¡Has ganado!');
+  ok(!bad.length, 'sin errores en la consola ' + bad.join(' | '));
+  console.log(n, 'comprobaciones');
+})().then(() => 0, e => { console.error(e.message, bad); return 1; }).then(async c => { if (br) await br.close(); if (srv) srv.kill(); await zz(300); fs.rmSync(TMP, { recursive: true, force: true }); process.exit(c); });
