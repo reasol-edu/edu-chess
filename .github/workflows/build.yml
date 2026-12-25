@@ -74,7 +74,7 @@ jobs:
           npm install -g puppeteer
           mkdir capturas
           node test/e2e.js capturas
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: capturas
@@ -96,7 +96,7 @@ jobs:
           case "$REF" in refs/tags/v*) V=${REF_NAME#v} ;; *) V=pruebas ;; esac
           scripts/package.sh "$V" windows linux macos
           cd dist && shasum -a 256 edu-chess-* > SHA256SUMS && cat SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: edu-chess
           path: dist/*
@@ -144,7 +144,7 @@ jobs:
         with:
           name: edu-chess
       - name: Publicar los paquetes
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: |
             edu-chess-*
