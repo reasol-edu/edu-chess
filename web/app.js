@@ -60,7 +60,7 @@ setInterval(()=>{if(es&&Date.now()-heard>25000){tries++;net(LOST);dial()}},3000)
 addEventListener("online",()=>{if(line&&!es)dial()});
 
 /* ── Dónde estamos ── */
-const show=i=>{for(const x of["gate","lobby","new","game"])$(x).hidden=x!==i};
+const show=i=>{for(const x of["gate","lobby","new","code","game"])$(x).hidden=x!==i};
 async function boot(){
   try{const d=await api("GET","me");build=d.build;ME=d.name?d:null;net("");route()}
   catch(e){net(LOST);setTimeout(boot,2000)}
@@ -69,7 +69,10 @@ function route(){
   quit();ID="";S=null;$("promo").hidden=true;
   if(!ME){show("gate");$("name").value=store.get("edu-nombre");if(matchMedia("(hover:hover)").matches)$("name").focus();document.title="edu-chess";return}
   const m=location.hash.match(/^#\/p\/([a-z0-9]+)$/);
-  m?openGame(m[1]):openLobby();
+  const c=location.hash.match(/^#\/c\/([\w-]+)$/);
+  if(m)return openGame(m[1]);
+  openLobby();
+  if(c){history.replaceState(null,"","#/");enterCode(c[1])}
 }
 const goTo=h=>{if(location.hash===h)route();else location.hash=h};
 addEventListener("hashchange",route);
@@ -88,15 +91,23 @@ $("gate").onsubmit=async e=>{
 /* ── Lobby ── */
 let LS=null,joining=false;
 function openLobby(){show("lobby");document.title="edu-chess";$("who").textContent=ME.name;armed="";exitText();follow("lobby/events",d=>{LS=d;lobby()})}
+let showHeld=false;
 const clockText=m=>m?m+" min cada uno":"sin reloj";
 function row(g,mine){
   const li=document.createElement("li"),w=document.createElement("div"),b=document.createElement("b"),s=document.createElement("small"),go=document.createElement("button");
   const waiting=g.ph==0;
   if(g.color<0){const i=document.createElement("i");i.className="any";li.append(i)}else li.insertAdjacentHTML("beforeend",svg(g.color==0?"K":"k"));
+  if(g.names){   // de otras personas
+    b.textContent=g.names[0]+" – "+g.names[1];s.textContent=(g.n?g.n==1?"1 jugada":g.n+" jugadas":"Sin empezar")+" · "+clockText(g.min);
+    w.className="w";w.append(b,s);li.replaceChildren(w);
+    if(g.see){go.textContent="Mirar";go.setAttribute("aria-label","Mirar la partida de "+g.names.join(" y "));go.onclick=()=>goTo("#/p/"+g.id);li.append(go)}
+    else{const k=document.createElement("span");k.textContent="🔒";k.title="No se puede mirar";k.setAttribute("role","img");k.setAttribute("aria-label","No se puede mirar");li.append(k)}
+    return li;
+  }
   w.className="w";b.textContent=mine&&waiting?"Esperando rival":mine?"Contra "+g.rival:g.rival;
   if(g.guest&&!(mine&&waiting)){const t=document.createElement("span");t.className="tag";t.textContent="invitado";b.append(t)}
   const col=mine&&waiting?{0:"Negras",1:"Blancas"}[g.color]||"Color al azar":{0:"Juegas con blancas",1:"Juegas con negras"}[g.color]||"Color al azar";
-  s.textContent=mine&&!waiting?(g.here?g.turn?"¡Te toca!":"Le toca a "+g.rival:g.rival+" no está ahora")+" · "+clockText(g.min):(mine?"":"")+col+" · "+clockText(g.min);
+  s.textContent=mine&&!waiting?(g.here?g.hold?"¡"+g.rival+" te espera!":g.turn?"¡Te toca!":"Le toca a "+g.rival:g.hold?"Suspendida: "+g.rival+" no está":g.rival+" no está ahora")+" · "+clockText(g.min):(g.code?"Con código · ":"")+col+" · "+clockText(g.min);
   w.append(b,s);go.textContent=mine?waiting?"Abrir":"Continuar":"Jugar";go.className=mine&&waiting?"":"go";go.disabled=joining;
   go.setAttribute("aria-label",mine?go.textContent+": "+b.textContent:"Jugar contra "+g.rival);
   go.onclick=()=>mine?goTo("#/p/"+g.id):join(g);
@@ -107,27 +118,42 @@ function lobby(){
   const had=document.activeElement&&document.activeElement.getAttribute("aria-label");
   $("mine").hidden=!LS.mine.length;$("mine").querySelector("ul").replaceChildren(...LS.mine.map(g=>row(g,true)));
   $("open").querySelector("ul").replaceChildren(...LS.open.map(g=>row(g,false)));$("open").querySelector(".empty").hidden=!!LS.open.length;
+  $("playing").hidden=!LS.live.length;$("playing").querySelector("ul").replaceChildren(...LS.live.map(g=>row(g,false)));
+  $("held").hidden=!LS.held.length;$("showheld").textContent=(showHeld?"▾ Ocultar":"▸ Mostrar")+" suspendidas ("+LS.held.length+")";$("showheld").setAttribute("aria-expanded",showHeld);
+  const h=$("held").querySelector("ul");h.hidden=!showHeld;h.replaceChildren(...LS.held.map(g=>row(g,false)));
   if(had){const b=[...$("lobby").querySelectorAll(".list button")].find(x=>x.getAttribute("aria-label")===had);if(b)b.focus()}   // no perder el sitio con el teclado
 }
+$("showheld").onclick=()=>{showHeld=!showHeld;lobby()};
 let hint=0;
 function tell(t){net(t);clearTimeout(hint);hint=setTimeout(()=>{if($("net").textContent===t)net("")},4000)}
+const noJoin=e=>({taken:"Otra persona ha entrado antes.",not_found:"Esa partida ya no está.",busy:"Tienes otra partida a medias. Acábala antes.",own:"Esa partida es tuya.",users:"Solo pueden entrar usuarios.",many:"Tienes demasiadas partidas suspendidas. Acaba alguna antes.",slow_down:"Demasiados intentos. Espera un poco."}[e.error]||"No se ha podido entrar. Prueba otra vez.");
+async function enterCode(c){
+  err("code");$("codetext").value=c;$("code").hidden=false;$("docode").disabled=true;
+  try{const g=await api("GET","codes/"+encodeURIComponent(c));await api("POST","games/"+g.id+"/join");goTo("#/p/"+g.id)}
+  catch(e){if(e.error=="own")return goTo("#/");err("code",e.status==404?"Ninguna partida espera con ese código.":noJoin(e))}
+  finally{$("docode").disabled=false}
+}
+$("havecode").onclick=()=>{err("code");$("codetext").value="";$("code").hidden=false;$("codetext").focus()};
+$("nocode").onclick=()=>{$("code").hidden=true;$("havecode").focus()};
+$("code").onsubmit=e=>{e.preventDefault();const c=$("codetext").value.trim();if(c&&!$("docode").disabled)enterCode(c)};
 async function join(g){
   if(joining)return;joining=true;lobby();
   try{await api("POST","games/"+g.id+"/join");joining=false;return goTo("#/p/"+g.id)}
-  catch(e){tell({taken:"Otra persona ha entrado antes.",not_found:"Esa partida ya no está.",busy:"Tienes otra partida a medias. Acábala antes."}[e.error]||"No se ha podido entrar. Prueba otra vez.")}
+  catch(e){tell(noJoin(e))}
   joining=false;lobby();
 }
 $("create").onclick=()=>{
   err("new");const c=store.get("edu-color")||"0",m=store.get("edu-min")||"0";
-  for(const[n,v]of[["color",c],["min",m]]){const r=document.querySelector(`input[name=${n}][value="${v}"]`);if(r)r.checked=true}
+  $("onlyusers").hidden=ME.guest;
+  for(const[n,v]of[["color",c],["min",m],["watch",store.get("edu-watch")||"0"],["play","all"]]){const r=document.querySelector(`input[name=${n}][value="${v}"]`);if(r)r.checked=true}
   $("new").hidden=false;$("new").querySelector("input:checked").focus();
 };
 $("nonew").onclick=()=>{$("new").hidden=true;$("create").focus()};
 $("new").onsubmit=async e=>{
   e.preventDefault();if($("donew").disabled)return;
-  const v=n=>document.querySelector(`input[name=${n}]:checked`).value;store.set("edu-color",v("color"));store.set("edu-min",v("min"));$("donew").disabled=true;
-  try{const g=await api("POST","games",{color:+v("color"),minutes:+v("min")});goTo("#/p/"+g.id)}
-  catch(x){err("new",x.error=="busy"?"Ya tienes una partida a medias. Acábala o sal de ella antes.":x.error=="full"?"Hay demasiadas partidas. Prueba más tarde.":"No se ha podido crear. Prueba otra vez.")}
+  const v=n=>document.querySelector(`input[name=${n}]:checked`).value;store.set("edu-color",v("color"));store.set("edu-min",v("min"));store.set("edu-watch",v("watch"));$("donew").disabled=true;
+  try{const g=await api("POST","games",{color:+v("color"),minutes:+v("min"),watch:+v("watch"),users:v("play")=="users",private:v("play")=="code"});goTo("#/p/"+g.id)}
+  catch(x){err("new",x.error=="busy"?"Ya tienes una partida a medias. Acábala o sal de ella antes.":x.error=="many"?noJoin(x):x.error=="full"?"Hay demasiadas partidas. Prueba más tarde.":"No se ha podido crear. Prueba otra vez.")}
   $("donew").disabled=false;
 };
 function exitText(){$("logout").textContent=armed=="logout"?LS&&LS.mine.length?"¿Y tus partidas?":"¿Seguro?":"Salir"}
@@ -150,6 +176,7 @@ function fits(){   // ¿encaja la lista con el estado? Si solo falta la última 
 async function onState(d){
   const id=ID;if(d.id!==id)return;
   if(S&&d.v<S.v)return;
+  if(d.next&&d.me>=0&&!(S&&S.next))return goTo("#/p/"+d.next);   // empieza la revancha
   S=d;sAt=performance.now();L={};
   d.l.split(" ").forEach(t=>{if(t)L[sq(t)]=t.slice(2).match(/../g).map(sq)});
   if(pend&&pend.v!==d.v)pend=null;
@@ -167,7 +194,7 @@ async function onState(d){
   turnWas=turn;
 }
 // Señales de vida: sin ellas, el servidor para el reloj y espera. Con la pestaña oculta el navegador deja mandar muchas menos, y se avisa.
-const alive=()=>{if(ID&&es&&S&&S.ph<2)fetch("api/v1/games/"+ID+"/ping",{method:"POST",headers:{"X-Edu-Chess":"1"},body:JSON.stringify({hidden:document.hidden}),keepalive:true}).catch(()=>{})};
+const alive=()=>{if(ID&&es&&S&&S.ph<2&&(S.me>=0||S.ph==0))fetch("api/v1/games/"+ID+"/ping",{method:"POST",headers:{"X-Edu-Chess":"1"},body:JSON.stringify({hidden:document.hidden}),keepalive:true}).catch(()=>{})};
 setInterval(alive,4000);
 setInterval(()=>{if(S&&S.run&&S.w==(S.me==0)&&S.left[S.me]<=performance.now()-sAt)alive()},700);   // a cero, solo espera a saber que seguimos aquí
 document.addEventListener("visibilitychange",()=>{alive();if(!document.hidden&&line&&(!es||Date.now()-heard>11000)){tries=0;dial()}});
@@ -212,18 +239,35 @@ $("resign").onclick=()=>{
   sure("resign",()=>order("resign"));
 };
 $("leave").onclick=()=>goTo("#/");
-$("askyes").onclick=()=>order("yes");$("askno").onclick=()=>order("no");
+$("askyes").onclick=()=>order(S.u==2?"yes":"drawyes");$("askno").onclick=()=>order(S.u==2?"no":"drawno");
+$("draw").onclick=()=>order("draw");
+$("again").onclick=async()=>{const x=await order("again");if(x=="lost")tell("No se puede empezar la revancha: alguno de los dos tiene otra partida a medias.")};
+$("claim").onclick=()=>sure("claim",()=>order("claim"));$("void").onclick=()=>sure("void",()=>order("void"));
+$("copy").onclick=async()=>{
+  const u=location.origin+location.pathname+"#/c/"+S.code;
+  try{await navigator.clipboard.writeText(u);tell("Enlace copiado. Mándaselo a tu rival.")}
+  catch(e){prompt("Copia este enlace y mándaselo a tu rival:",u)}   // sin HTTPS, el navegador no deja copiar solo
+};
 function controls(){
   exitText();
   if(!S)return;
-  const over=S.ph==2,his=S.me<0?"":S.names[1-S.me];
-  $("board").classList.toggle("mine",S.ph==1);
-  $("ask").hidden=S.u!=2;$("ask").firstElementChild.textContent=his+" quiere deshacer su última jugada. ¿Le dejas?";
-  $("undo").hidden=S.ph!=1;$("undo").disabled=!S.cu;
-  $("resign").hidden=over;$("resign").textContent=armed=="resign"?"¿Seguro?":S.ph==0||!S.n?"Cancelar":"Rendirse";
-  $("leave").textContent=over?"Volver al inicio":S.ph==0?"Inicio":"Salir";$("leave").className=over?"go":"";
-  $("ctl").style.gridTemplateColumns=over?"1fr":S.ph==0?"1fr 1fr":"";
-  const t=S.u==1?"Le has pedido deshacer a "+his+"…":S.u==3?his+" prefiere no deshacer":S.ph==1&&!S.here[1-S.me]?S.min?"Se ha cortado. El reloj está parado hasta que vuelva.":his+" no está ahora mismo.":"";
+  const over=S.ph==2,mine=S.me>=0,his=mine?S.names[1-S.me]:"",hide=(i,h)=>$(i).hidden=h;
+  $("board").classList.toggle("mine",S.ph==1&&mine);
+  hide("ask",S.u!=2&&S.d!=2);$("ask").firstElementChild.textContent=S.u==2?his+" quiere deshacer su última jugada. ¿Le dejas?":his+" ofrece tablas: ni ganáis ni perdéis. ¿Aceptas?";
+  hide("undo",S.ph!=1||!mine);$("undo").disabled=!S.cu;
+  hide("draw",S.ph!=1||!mine);$("draw").disabled=!S.cd;
+  hide("resign",over||S.ph==1&&!mine);$("resign").textContent=armed=="resign"?"¿Seguro?":S.ph==0||!S.n?"Cancelar":"Rendirse";
+  hide("again",!over||!mine||S.why=="cancelled"||S.why=="abandoned");$("again").disabled=!!(S.r&1)||!!S.next;
+  hide("gone",!S.claim);$("claim").textContent=armed=="claim"?"¿Seguro?":"Darla por ganada";$("void").textContent=armed=="void"?"¿Seguro?":"Anularla";
+  hide("share",!S.code);$("share").firstElementChild.textContent=S.code||"";
+  $("leave").textContent=S.ph==0?"Inicio":"Salir";
+  const days=ms=>{const d=Math.ceil(ms/864e5);return d>1?d+" días":Math.ceil(ms/36e5)+" h"};
+  const t=!mine?S.ph==1&&S.hold?"Partida suspendida: falta alguien.":""
+    :S.u==1?"Le has pedido deshacer a "+his+"…":S.u==3?his+" prefiere no deshacer":S.d==1?"Le has ofrecido tablas a "+his+"…":S.d==3?his+" prefiere seguir jugando"
+    :over?S.r==1?"Esperando a que "+his+" quiera la revancha…":S.r==2?"¡"+his+" quiere la revancha!":""
+    :S.ph==1&&!S.here[1-S.me]?S.claim?his+" lleva demasiado tiempo sin venir. Tú decides:":S.hold?"Partida suspendida. Puedes salir y empezar otra: esta se queda guardada."+(S.due?" Si no vuelve en "+days(S.due)+", podrás darla por ganada.":"")
+      :S.min&&S.n?S.spent[1-S.me]?"Se ha cortado otra vez, y su reloj ya no se para.":"Se ha cortado. El reloj está parado hasta que vuelva.":his+" no está ahora mismo."
+    :S.spent[S.me]&&S.min&&!over?"Te has cortado varias veces: si vuelve a pasar, tu reloj no se parará.":"";
   if($("note").textContent!==t)$("note").textContent=t;
 }
 
@@ -238,13 +282,17 @@ function say(s){   // "Cxf3+" → "Caballo captura en f3, jaque"
 }
 function status(){
   if(S.ph==0)return"Esperando rival…";
-  const w=S.names,t=S.w==!pend?0:1,me=S.me,his=w[1-me];
+  const w=S.names,t=S.w==!pend?0:1,me=S.me,his=w[1-me],lose=S.win<0?"":w[1-S.win];
+  if(S.ph==2&&me<0&&S.win>=0)return{mate:"¡Jaque mate!",time:"A "+lose+" se le acabó el tiempo.",resign:lose+" se rinde.",absence:lose+" no ha vuelto."}[S.why]+" Gana "+w[S.win]+".";
   if(S.ph==2){
     const won=S.win==me?"¡Has ganado!":"Gana "+his+".";
     switch(S.why){
       case"mate":return"¡Jaque mate! "+won;
       case"time":return(S.win==me?"A "+his+" se le acabó el tiempo. ":"Se te acabó el tiempo. ")+won;
       case"resign":return(S.win==me?his+" se rinde. ":"Te has rendido. ")+won;
+      case"absence":return(S.win==me?his+" no ha vuelto. ":"No volviste a tiempo. ")+won;
+      case"agreed":return"Tablas de mutuo acuerdo";
+      case"abandoned":return"Partida anulada: no volvió nadie";
       case"stalemate":return"Tablas: rey ahogado";
       case"material":return"Tablas: faltan piezas para ganar";
       case"repetition":return"Tablas: posición repetida";
@@ -334,8 +382,9 @@ function draw(){
   });
   const t=view===null?status():"Repasando: jugada "+n+" de "+M.length;
   if($("status").textContent!==t)$("status").textContent=t;
-  const l=S.ph==0?"Ya sale en la lista. Deja esta página abierta.":m&&m[1]?say(m[1]):"";
-  if($("last").textContent!==l)$("last").textContent=l;
+  const l=S.ph==0?S.code?"Dile este código a tu rival y deja la página abierta:":"Ya sale en la lista. Deja esta página abierta.":m&&m[1]?say(m[1]):"";
+  const eye=S.eyes&&S.ph==1?(l?" · ":"")+"👁 "+S.eyes+" mirando":"";
+  if($("last").textContent!==l+eye)$("last").textContent=l+eye;
   $("board").setAttribute("aria-label","Tablero. "+(m&&m[1]?"Última jugada: "+say(m[1]):"Posición inicial"));
   document.title=status().replace("…","")+" · edu-chess";
   $("live").hidden=view===null;
@@ -367,7 +416,7 @@ const pos=()=>view===null?M.length:view;
 $("first").onclick=()=>go(0);$("prev").onclick=()=>go(pos()-1);$("next").onclick=()=>go(pos()+1);$("end").onclick=$("live").onclick=()=>go(1e9);
 $("flip").onclick=()=>{pick(-1);turned=!turned;if(S)draw()};
 addEventListener("keydown",e=>{
-  if(e.key=="Escape"){if(!$("promo").hidden)return $("nopromo").click();if(!$("new").hidden)return $("nonew").click()}
+  if(e.key=="Escape"){if(!$("promo").hidden)return $("nopromo").click();if(!$("new").hidden)return $("nonew").click();if(!$("code").hidden)return $("nocode").click()}
   if($("game").hidden||!$("promo").hidden||e.ctrlKey||e.metaKey||e.altKey)return;
   const a={ArrowLeft:"prev",ArrowRight:"next",Home:"first",End:"end",f:"flip"}[e.key];if(a&&!$(a).disabled){e.preventDefault();$(a).click()}
 });

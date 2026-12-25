@@ -52,9 +52,9 @@ const shot = async (p, name) => {
 };
 const fits = p => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-async function create(p, color, min) {
+async function create(p, color, min, more = {}) {
   await p.click('#create');
-  await p.click(`input[name=color][value="${color}"]`); await p.click(`input[name=min][value="${min}"]`);
+  for (const [k, v] of Object.entries({ color, min, ...more })) await p.click(`input[name=${k}][value="${v}"]`);
   await shot(p, 'nueva'); await p.click('#donew');
   await until(p, '#status', 'Esperando rival');
 }
@@ -85,8 +85,29 @@ async function joinFirst(p, who) {
   ok(await luis.$eval('#moves', e => e.textContent) === '1.e4e52.Ac4Cc63.Dh5Cf64.Dxf7#', 'mate, y la lista de jugadas en español');
   await zz(400); await shot(luis, 'final');
   await luis.click('#prev'); ok(/Repasando: jugada 6 de 7/.test(await text(luis, '#status')), 'se puede repasar'); await luis.click('#live');
+  // Revancha, con los colores cambiados, y tablas
+  await ana.click('#again'); await until(luis, '#note', 'quiere la revancha'); await luis.click('#again');
+  await move(luis, 'e2e4'); await move(ana, 'e7e5');
+  await luis.click('#draw'); await ana.waitForSelector('#ask:not([hidden])'); await zz(100); await shot(ana, 'tablas'); await ana.click('#askyes');
+  await until(luis, '#status', 'mutuo acuerdo'); ok(true, 'revancha y tablas');
   await Promise.all([ana, luis].map(p => p.click('#leave')));
   await until(ana, '#open', 'nadie busca rival');
+
+  // Privada: con código y con enlace. La mira una tercera persona
+  await create(ana, 1, 0, { watch: 2, play: 'code' }); await zz(100); await shot(ana, 'codigo');
+  const code = await ana.evaluate(() => S.code);
+  ok(await luis.$eval('#open ul', e => e.children.length) === 0, 'la privada no sale en la lista');
+  await luis.click('#havecode'); await luis.type('#codetext', 'zzzzzz'); await luis.click('#docode'); await until(luis, '#code .err', 'Ninguna partida');
+  await luis.goto(URL + '#/c/' + code.toUpperCase()); await until(luis, '#status', 'Le toca a Ana'); ok(true, 'se entra con el enlace');
+  await ana.click('#resign'); await zz(100); await ana.click('#resign'); await until(luis, '#status', 'cancelada');
+  await Promise.all([ana, luis].map(p => p.click('#leave')));
+  const eva = await person('Eva', DESK);
+  await create(ana, 1, 0, { watch: 2 }); await joinFirst(luis, 'Ana'); await move(ana, 'd2d4');
+  await until(eva, '#playing', 'Ana – Luis'); await zz(100); await shot(eva, 'en-curso');
+  await eva.click('#playing button'); await until(eva, '#status', 'Le toca a Luis'); await until(ana, '#last', '1 mirando');
+  await move(luis, 'd7d5'); await until(eva, '#status', 'Le toca a Ana'); await touch(eva, 'c2'); ok(await eva.evaluate(() => sel) === -1, 'quien mira no puede mover'); await shot(eva, 'mirando');
+  await luis.click('#resign'); await zz(100); await luis.click('#resign'); await until(eva, '#status', 'Luis se rinde. Gana Ana'); await eva.click('#leave');
+  await Promise.all([ana, luis].map(p => p.click('#leave')));
 
   // Otra, con el servidor cayéndose a medias (sin avisar) y volviendo
   await create(luis, 1, 10); await joinFirst(ana, 'Luis');

@@ -37,7 +37,10 @@
  <div class="bar"><h1>♞ edu-chess</h1><span id="who"></span><button id="logout">Salir</button></div>
  <button id="create" class="go big">Nueva partida</button>
  <section id="mine" hidden><h2>Mis partidas</h2><ul class="list"></ul></section>
+ <button id="havecode">Tengo un código</button>
  <section id="open"><h2>Buscan rival</h2><ul class="list"></ul><p class="empty" hidden>Ahora mismo nadie busca rival.<br>¡Crea tú una partida!</p></section>
+ <section id="playing" hidden><h2>En curso</h2><ul class="list"></ul></section>
+ <section id="held" hidden><button id="showheld" aria-expanded="false"></button><ul class="list" hidden></ul></section>
 </div>
 
 <form id="new" class="over" role="dialog" aria-label="Nueva partida" hidden>
@@ -54,7 +57,23 @@
   <label><input type="radio" name="min" value="10"><span>10<small>min</small></span></label>
   <label><input type="radio" name="min" value="15"><span>15<small>min</small></span></label>
  </div></fieldset>
+ <fieldset><legend>¿Quién puede mirarla?</legend><div class="opts">
+  <label><input type="radio" name="watch" value="0" checked><span>Nadie</span></label>
+  <label><input type="radio" name="watch" value="1"><span>Usuarios</span></label>
+  <label><input type="radio" name="watch" value="2"><span>Todos</span></label>
+ </div></fieldset>
+ <fieldset><legend>¿Quién puede jugar contigo?</legend><div class="opts">
+  <label><input type="radio" name="play" value="all" checked><span>Todos</span></label>
+  <label id="onlyusers"><input type="radio" name="play" value="users"><span>Usuarios</span></label>
+  <label><input type="radio" name="play" value="code"><span>Con código</span></label>
+ </div></fieldset>
  <div class="two"><button type="button" id="nonew">Volver</button><button class="go" id="donew">Crear</button></div><p class="err" role="alert"></p>
+</form>
+
+<form id="code" class="over" role="dialog" aria-label="Entrar con un código" hidden>
+ <h1>¿Qué código te han dado?</h1><p>Son seis letras y números.</p>
+ <input id="codetext" type="text" maxlength="8" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" aria-label="Código">
+ <div class="two"><button type="button" id="nocode">Volver</button><button class="go" id="docode">Jugar</button></div><p class="err" role="alert"></p>
 </form>
 
 <main id="game" hidden>
@@ -62,9 +81,10 @@
  <div id="board" role="img" aria-label="Tablero"></div>
  <section class="player" id="bot"><div class="face"></div><div class="who"><div class="name"></div><div class="caps"></div></div><div class="clock" hidden></div></section>
  <div class="side">
-  <div class="st"><div aria-live="polite"><div id="status">Conectando…</div><div id="last"></div><div id="note"></div></div></div>
+  <div class="st"><div aria-live="polite"><div id="status">Conectando…</div><div id="last"></div><div id="note"></div></div><div id="share" hidden><b></b><button id="copy">Copiar enlace</button></div></div>
   <div id="ask" role="alert" hidden><span></span><div><button id="askno">No</button><button id="askyes" class="go">¡Vale!</button></div></div>
-  <div id="ctl"><button id="undo">Deshacer</button><button id="resign" class="no">Rendirse</button><button id="leave">Salir</button></div>
+  <div id="gone" class="two" hidden><button id="claim" class="go">Darla por ganada</button><button id="void">Anularla</button></div>
+  <div id="ctl"><button id="again" class="go">Revancha</button><button id="undo">Deshacer</button><button id="draw">Tablas</button><button id="resign" class="no">Rendirse</button><button id="leave">Salir</button></div>
   <div><div class="nav">
    <button id="first" aria-label="Al principio"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5l-8 7 8 7"/></svg></button>
    <button id="prev" aria-label="Jugada anterior"><svg viewBox="0 0 24 24"><path d="M15 5l-8 7 8 7"/></svg></button>
