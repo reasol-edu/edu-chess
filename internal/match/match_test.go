@@ -255,6 +255,9 @@ func TestWaiting(t *testing.T) {
 	if m.Abandoned(now.Add(30*time.Second)) || !m.Abandoned(now.Add(61*time.Second)) {
 		t.Fatal("caducidad")
 	}
+	if v := New("x", ana, Random, 5, now).View("a", now); v.Left != [2]int64{300000, 300000} {
+		t.Fatal("el reloj antes de empezar", v.Left)
+	}
 	if !m.Has("a") || m.Has("l") || m.Has("") {
 		t.Fatal("de quién es")
 	}

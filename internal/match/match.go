@@ -118,7 +118,8 @@ type Match struct {
 }
 
 func New(id string, creator Player, color Color, minutes int, now time.Time) *Match {
-	return &Match{r: Record{ID: id, Creator: creator, Color: color, Minutes: minutes, Winner: Nobody, Created: now}, g: rules.New()}
+	full := time.Duration(minutes) * time.Minute
+	return &Match{r: Record{ID: id, Creator: creator, Color: color, Minutes: minutes, Left: [2]time.Duration{full, full}, Winner: Nobody, Created: now}, g: rules.New()}
 }
 
 // Restore recupera una partida guardada. Nadie está conectado todavía, así que el reloj está parado.
@@ -199,8 +200,6 @@ func (m *Match) Join(p Player, coin bool, now time.Time) Reply {
 	other.up, other.since, other.closed = true, now, now // se le da un momento para abrir la partida
 	m.r.Phase = Playing
 	m.r.Started = now
-	full := time.Duration(m.r.Minutes) * time.Minute
-	m.r.Left = [2]time.Duration{full, full}
 	m.r.V++
 	return OK
 }
