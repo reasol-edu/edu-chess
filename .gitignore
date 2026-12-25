@@ -3,3 +3,6 @@
 *.db-*
 *.pem
 .DS_Store
+docs/manual-site/
+docs/manual/_build.html
+docs/manual/*.pdf
