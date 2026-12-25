@@ -114,3 +114,40 @@ legend{color:var(--mut);margin:0 auto 8px;font-weight:600}
 #showheld{background:none;color:var(--mut);padding:0;min-height:40px}
 #codetext{font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.1em}
 @media (max-height:700px){#new{gap:10px}#new .opts span{min-height:48px}}
+/* ── Cuentas y administración ── */
+.page,.card,.list{grid-template-columns:minmax(0,1fr)}   /* que un nombre largo no ensanche la página */
+.button{display:inline-grid;place-content:center;font-weight:600;color:var(--txt);background:var(--line);border-radius:14px;min-height:44px;padding:0 14px;text-decoration:none;touch-action:manipulation}
+.link{background:none;color:var(--mut);text-decoration:underline;font-weight:400}
+.over .link{min-height:44px;font-size:17px}
+.over.tall,#login,#change{align-content:safe center;overflow-y:auto;gap:12px}
+#links{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+.card{background:var(--card2);border-radius:18px;padding:16px;display:grid;gap:12px;align-content:start}
+.card h2{color:var(--txt);margin:0;font-size:20px}
+.card h3{font-size:17px;margin-top:6px}
+.card p{color:var(--mut);margin:0}
+.card p b{color:var(--txt)}
+.card .err{color:var(--bad)}
+.card .err:empty,.card p:empty{display:none}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.row>*{flex:1 1 auto}
+.field{display:grid;gap:4px;color:var(--mut);text-align:left;font-size:15px;width:100%}
+.over .field{width:min(86vw,320px)}
+.field input,.field select,textarea{font:500 18px/1.3 system-ui,sans-serif;width:100%;min-height:48px;padding:8px 12px;text-align:left;border:2px solid var(--line);border-radius:12px;background:#f4efff;color:var(--card)}
+textarea{resize:vertical}
+.check{display:flex;gap:12px;align-items:center;min-height:44px;cursor:pointer;text-align:left}
+.over .check{width:min(86vw,320px)}
+.check input{width:26px;height:26px;flex:none;accent-color:var(--amber)}
+.check small{display:block;color:var(--mut)}
+.secret,.pass{font-family:ui-monospace,Menlo,Consolas,monospace}
+.secret{font-size:26px;color:var(--amber);user-select:all}
+.won{border-color:var(--green)!important}
+#admin .list li,#account .list li{background:var(--card)}
+#a-who,#g-version{color:var(--mut)}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+@media print{
+ body{background:#fff;color:#000}
+ .noprint,#addclass .bar,#net{display:none!important}
+ .page,.card{background:none;padding:0;max-width:none}
+ th,td{border-color:#999;padding:10px 8px}
+}

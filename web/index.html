@@ -8,6 +8,7 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%232d2a5a'/><text x='50' y='74' font-size='72' text-anchor='middle' fill='%23ffb300'>♞</text></svg>">
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
+<script src="accounts.js" defer></script>
 </head>
 <body>
 <!-- Piezas: juego cburnett, de Colin M. L. Burnett (GPLv2+) -->
@@ -31,10 +32,39 @@
  <h1>¿Cómo te llamas?</h1><p>Es el nombre que verán los demás. No pongas apellidos.</p>
  <input id="name" type="text" maxlength="10" autocomplete="off" autocapitalize="words" enterkeyhint="go" placeholder="Tu nombre" aria-label="Tu nombre">
  <button id="enter" class="go">Entrar</button><p class="err" role="alert"></p>
+ <button type="button" id="tologin" class="link">Tengo usuario y contraseña</button>
+</form>
+
+<form id="login" class="over" hidden>
+ <h1>♞ <span class="server"></span></h1><p>Entra con tu usuario y tu contraseña.</p>
+ <label class="field">Usuario<input id="l-login" type="text" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+ <label class="field">Contraseña<input id="l-pass" type="password" maxlength="128" autocomplete="current-password" enterkeyhint="go" required></label>
+ <button class="go">Entrar</button><p class="err" role="alert"></p>
+ <button type="button" id="toguest" class="link">Entrar como invitado</button>
+</form>
+
+<form id="setup" class="over tall" hidden>
+ <h1>Puesta en marcha</h1><p>Crea la cuenta que administrará este servidor. El código sale en la ventana del programa.</p>
+ <label class="field">Código<input id="s-code" type="text" maxlength="8" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+ <label class="field">Usuario, para entrar<input id="s-login" type="text" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+ <label class="field">Nombre, el que se ve al jugar<input id="s-name" type="text" maxlength="10" autocomplete="off" autocapitalize="words" required></label>
+ <label class="field">Contraseña (8 caracteres o más)<input id="s-pass" type="password" maxlength="128" autocomplete="new-password" required></label>
+ <label class="field">Otra vez la contraseña<input id="s-pass2" type="password" maxlength="128" autocomplete="new-password" required></label>
+ <label class="check"><input id="s-guests" type="checkbox"><span>Admitir invitados<small>Entran solo con un nombre, sin contraseña</small></span></label>
+ <button class="go">Empezar</button><p class="err" role="alert"></p>
+</form>
+
+<form id="change" class="over" hidden>
+ <h1>Elige tu contraseña</h1><p>La que te han dado es provisional. Pon una que solo sepas tú.</p>
+ <label class="field">La que te han dado<input id="c-old" type="password" maxlength="128" autocomplete="current-password" required></label>
+ <label class="field">La nueva (8 caracteres o más)<input id="c-new" type="password" maxlength="128" autocomplete="new-password" required></label>
+ <label class="field">Otra vez la nueva<input id="c-new2" type="password" maxlength="128" autocomplete="new-password" required></label>
+ <button class="go">Guardar</button><p class="err" role="alert"></p>
 </form>
 
 <div id="lobby" class="page" hidden>
- <div class="bar"><h1>♞ edu-chess</h1><span id="who"></span><button id="logout">Salir</button></div>
+ <div class="bar"><h1>♞ <span class="server"></span></h1><span id="who"></span><button id="logout">Salir</button></div>
+ <nav id="links" hidden><a class="button" href="#/historial">Historial</a><a class="button" href="#/cuenta">Mi cuenta</a><a class="button" id="toadmin" href="#/admin">Administrar</a></nav>
  <button id="create" class="go big">Nueva partida</button>
  <section id="mine" hidden><h2>Mis partidas</h2><ul class="list"></ul></section>
  <button id="havecode">Tengo un código</button>
@@ -42,6 +72,80 @@
  <section id="playing" hidden><h2>En curso</h2><ul class="list"></ul></section>
  <section id="held" hidden><button id="showheld" aria-expanded="false"></button><ul class="list" hidden></ul></section>
 </div>
+
+<div id="history" class="page" hidden>
+ <div class="bar"><h1>Historial</h1><a class="button" href="#/">Volver</a></div>
+ <ul id="h-list" class="list"></ul>
+ <p id="h-empty" class="empty" hidden>Aquí saldrán tus partidas terminadas.</p>
+ <button id="h-more" hidden>Ver más</button>
+</div>
+
+<div id="account" class="page" hidden>
+ <div class="bar"><h1>Mi cuenta</h1><span id="a-who"></span><a class="button" href="#/">Volver</a></div>
+ <form id="d-form" class="card"><h2>Mis pantallas</h2>
+  <p>En la pantalla, elige <b>Jugar por Internet</b> y <b>Entrar con mi cuenta</b>. Escribe aquí el código que te enseñe.</p>
+  <ul id="d-list" class="list"></ul>
+  <label class="field">Código<input id="d-code" type="text" maxlength="8" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+  <label class="field">Nombre para reconocerla<input id="d-name" type="text" maxlength="10" autocomplete="off" placeholder="Salón"></label>
+  <button class="go">Vincular</button><p class="err" role="alert"></p>
+ </form>
+ <form id="a-form" class="card"><h2>Cambiar la contraseña</h2>
+  <label class="field">La actual<input id="a-old" type="password" maxlength="128" autocomplete="current-password" required></label>
+  <label class="field">La nueva (8 caracteres o más)<input id="a-new" type="password" maxlength="128" autocomplete="new-password" required></label>
+  <label class="field">Otra vez la nueva<input id="a-new2" type="password" maxlength="128" autocomplete="new-password" required></label>
+  <button class="go">Cambiar</button><p class="err" role="alert"></p>
+ </form>
+</div>
+
+<div id="admin" class="page" hidden>
+ <div class="bar"><h1>Administrar</h1><span id="g-version"></span><a class="button" href="#/">Volver</a></div>
+ <section class="card"><h2>Usuarios</h2>
+  <div class="row"><button id="u-new" class="go">Nuevo usuario</button><button id="u-class">Dar de alta una clase</button></div>
+  <label class="field">Buscar<input id="u-find" type="search" autocomplete="off"></label>
+  <ul id="u-list" class="list"></ul><p id="u-count"></p>
+ </section>
+ <form id="g-form" class="card"><h2>Ajustes</h2>
+  <label class="field">Nombre del servidor<input id="g-name" type="text" maxlength="40" autocomplete="off" required></label>
+  <label class="check"><input id="g-guests" type="checkbox"><span>Admitir invitados<small>Si los quitas, los que están jugando acaban su partida</small></span></label>
+  <h3>Cuando alguien se desconecta</h3><p>Los cambios valen para las partidas nuevas.</p>
+  <label class="field">La partida queda suspendida a los<select id="g-grace"><option value="15">15 segundos<option value="30">30 segundos<option value="60">60 segundos<option value="120">2 minutos<option value="300">5 minutos<option value="600">10 minutos</select></label>
+  <label class="field">El rival puede darla por ganada a los<select id="g-claim"><option value="1">1 día<option value="3">3 días<option value="7">7 días<option value="14">14 días<option value="30">30 días<option value="90">90 días<option value="0">Nunca</select></label>
+  <label class="field">Si no vuelve ninguno, se anula a los<select id="g-void"><option value="7">7 días<option value="30">30 días<option value="90">90 días<option value="365">Un año<option value="0">Nunca</select></label>
+  <label class="field">El reloj deja de pararse en el corte<select id="g-limit"><option value="1">1.º<option value="2">2.º<option value="3">3.º<option value="5">5.º<option value="10">10.º<option value="20">20.º<option value="0">Nunca: se para siempre</select></label>
+  <button class="go">Guardar</button><p class="err" role="alert"></p>
+ </form>
+ <section class="card"><h2>Partidas sin acabar</h2><ul id="g-games" class="list"></ul><p id="g-nogames">No hay ninguna.</p></section>
+ <section class="card"><h2>Mantenimiento</h2>
+  <p>Cada día se guarda una copia en la carpeta de datos. También puedes descargar una ahora. Contiene los nombres de los usuarios: guárdala en un sitio seguro.</p>
+  <a class="button" href="api/v1/admin/backup" download>Descargar una copia</a>
+  <button id="g-kick">Expulsar ya a los invitados</button>
+ </section>
+</div>
+
+<form id="edituser" class="page" hidden>
+ <div class="bar"><h1></h1><button type="button" id="e-back">Volver</button></div>
+ <div class="card">
+  <label class="field">Usuario, para entrar<input id="e-login" type="text" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>
+  <label class="field">Nombre, el que se ve al jugar<input id="e-name" type="text" maxlength="10" autocomplete="off"></label>
+  <label class="check"><input id="e-admin" type="checkbox"><span>Puede administrar el servidor</span></label>
+  <label class="check" id="e-blockedrow"><input id="e-blocked" type="checkbox"><span>Bloqueado<small>No puede entrar, y se cierran sus sesiones</small></span></label>
+  <button class="go">Guardar</button><p class="err" role="alert"></p>
+ </div>
+ <div id="e-new" class="card" role="status" hidden><p>Contraseña provisional. Apúntala: no se vuelve a enseñar. Al entrar tendrá que cambiarla.</p><b class="secret"></b></div>
+ <div id="e-more" class="card"><button type="button" id="e-pass">Darle una contraseña nueva</button><button type="button" id="e-logout">Cerrar sus sesiones</button><button type="button" id="e-delete" class="no">Borrar el usuario</button></div>
+</form>
+
+<form id="addclass" class="page" hidden>
+ <div class="bar"><h1>Dar de alta una clase</h1><button type="button" id="k-back">Volver</button></div>
+ <div id="k-form" class="card">
+  <p>Escribe o pega <b>un nombre por línea</b>. A «Ana García» le tocará el usuario <b>ana.garcia</b> y jugará como <b>Ana</b>.<br>Si quieres elegirlo tú, pon <b>usuario; nombre; contraseña</b>. La contraseña es opcional.</p>
+  <textarea id="k-text" rows="10" spellcheck="false" aria-label="Lista de nombres"></textarea><p id="k-count"></p>
+  <button class="go">Dar de alta</button><p class="err" role="alert"></p>
+ </div>
+ <div id="k-done" class="card" hidden><p class="noprint">Contraseñas provisionales. <b>Imprímelas o cópialas ahora</b>: no se vuelven a enseñar. Cada cual tendrá que cambiar la suya al entrar.</p>
+  <table><thead><tr><th>Usuario</th><th>Nombre</th><th>Contraseña</th></tr></thead><tbody id="k-table"></tbody></table>
+  <button type="button" id="k-print" class="go noprint">Imprimir</button></div>
+</form>
 
 <form id="new" class="over" role="dialog" aria-label="Nueva partida" hidden>
  <h1>Nueva partida</h1>

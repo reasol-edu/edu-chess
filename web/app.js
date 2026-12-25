@@ -51,7 +51,7 @@ async function check(l){   // ¿es la conexión, o es que ya no se puede?
     const d=await api("GET","me");
     if(line!==l)return;
     if(d.build!==build)return location.reload();   // hay una página nueva
-    if(!d.name){quit();ME=null;return route()}
+    if(!d.name||d.change){quit();meet(d);return route()}
     if(l.onGone&&ID)try{await api("GET","games/"+ID+"/moves")}catch(e){if(e.status==404&&line===l){quit();return l.onGone()}}
   }catch(e){}
   if(line===l)timer=setTimeout(dial,Math.min(8000,400*2**Math.min(tries,5)));
@@ -60,17 +60,32 @@ setInterval(()=>{if(es&&Date.now()-heard>25000){tries++;net(LOST);dial()}},3000)
 addEventListener("online",()=>{if(line&&!es)dial()});
 
 /* ── Dónde estamos ── */
-const show=i=>{for(const x of["gate","lobby","new","code","game"])$(x).hidden=x!==i};
+const show=i=>{for(const x of["setup","gate","login","change","lobby","new","code","history","account","admin","edituser","addclass","game"])$(x).hidden=x!==i;scrollTo(0,0)};
+const mouse=matchMedia("(hover:hover)"),focus=i=>{if(mouse.matches)$(i).focus()};   // en un móvil, que no salte el teclado
+let INFO={},wantLogin=false;
+function meet(d){INFO=d;ME=d.name?d:null;for(const e of document.querySelectorAll(".server"))e.textContent=d.server||"edu-chess"}
 async function boot(){
-  try{const d=await api("GET","me");build=d.build;ME=d.name?d:null;net("");route()}
+  try{const d=await api("GET","me");build=d.build;meet(d);net("");route()}
   catch(e){net(LOST);setTimeout(boot,2000)}
 }
 function route(){
-  quit();ID="";S=null;$("promo").hidden=true;
-  if(!ME){show("gate");$("name").value=store.get("edu-nombre");if(matchMedia("(hover:hover)").matches)$("name").focus();document.title="edu-chess";return}
-  const m=location.hash.match(/^#\/p\/([a-z0-9]+)$/);
-  const c=location.hash.match(/^#\/c\/([\w-]+)$/);
+  quit();ID="";S=null;$("promo").hidden=true;document.title=INFO.server||"edu-chess";
+  const h=location.hash;
+  if(INFO.setup){
+    show("setup");const c=h.match(/^#\/setup\/(\w+)$/);if(c){$("s-code").value=c[1];history.replaceState(null,"","#/")}
+    return focus(c?"s-login":"s-code");
+  }
+  if(!ME){
+    const guest=INFO.guests&&!wantLogin;show(guest?"gate":"login");$("toguest").hidden=!INFO.guests;
+    if(guest)$("name").value=store.get("edu-nombre");else $("l-login").value=store.get("edu-login");
+    return focus(guest?"name":"l-login");
+  }
+  if(ME.change){show("change");return focus("c-old")}
+  const m=h.match(/^#\/p\/([a-z0-9]+)$/),c=h.match(/^#\/c\/([\w-]+)$/),v=h.match(/^#\/vincular\/(\w+)$/);
   if(m)return openGame(m[1]);
+  if(!ME.guest&&(h=="#/cuenta"||v))return openAccount(v?v[1]:"");
+  if(!ME.guest&&h=="#/historial")return openHistory();
+  if(ME.admin&&h=="#/admin")return openAdmin();
   openLobby();
   if(c){history.replaceState(null,"","#/");enterCode(c[1])}
 }
@@ -83,14 +98,16 @@ $("gate").onsubmit=async e=>{
   const n=$("name").value.trim();err("gate");
   if(!n){err("gate","Escribe un nombre.");return $("name").focus()}
   $("enter").disabled=true;
-  try{ME=await api("POST","guest",{name:n});store.set("edu-nombre",n);route()}
-  catch(x){err("gate",x.error=="name"?"Ese nombre no vale. Prueba con otro.":x.status==429?"Hay mucha gente entrando. Espera unos segundos.":"No hay conexión con el servidor. Prueba otra vez.")}
+  try{await api("POST","guest",{name:n});store.set("edu-nombre",n);await boot()}
+  catch(x){if(x.error=="no_guests"){await boot();return $("enter").disabled=false}
+    err("gate",x.error=="name"?"Ese nombre no vale. Prueba con otro.":x.status==429?"Hay mucha gente entrando. Espera unos segundos.":"No hay conexión con el servidor. Prueba otra vez.")}
   $("enter").disabled=false;
 };
 
 /* ── Lobby ── */
 let LS=null,joining=false;
-function openLobby(){show("lobby");document.title="edu-chess";$("who").textContent=ME.name;armed="";exitText();follow("lobby/events",d=>{LS=d;lobby()})}
+function openLobby(){
+  show("lobby");$("who").textContent=ME.name;$("links").hidden=ME.guest;$("toadmin").hidden=!ME.admin;armed="";exitText();follow("lobby/events",d=>{LS=d;lobby()})}
 let showHeld=false;
 const clockText=m=>m?m+" min cada uno":"sin reloj";
 function row(g,mine){
@@ -113,20 +130,27 @@ function row(g,mine){
   go.onclick=()=>mine?goTo("#/p/"+g.id):join(g);
   li.classList.toggle("turn",!!(mine&&g.turn));li.append(w,go);return li;
 }
+// Las filas que no cambian se quedan como están: si se rehicieran justo al pulsar un botón, se perdería la pulsación
+let made=new Map();
+function fillRows(ul,games,mine,keep){
+  const want=games.map(g=>{const k=mine+"|"+joining+"|"+JSON.stringify(g),li=made.get(k)||row(g,mine);keep.set(k,li);return li});
+  if(want.length!==ul.children.length||want.some((li,i)=>ul.children[i]!==li))ul.replaceChildren(...want);
+}
 function lobby(){
   if(!LS)return;
-  const had=document.activeElement&&document.activeElement.getAttribute("aria-label");
-  $("mine").hidden=!LS.mine.length;$("mine").querySelector("ul").replaceChildren(...LS.mine.map(g=>row(g,true)));
-  $("open").querySelector("ul").replaceChildren(...LS.open.map(g=>row(g,false)));$("open").querySelector(".empty").hidden=!!LS.open.length;
-  $("playing").hidden=!LS.live.length;$("playing").querySelector("ul").replaceChildren(...LS.live.map(g=>row(g,false)));
+  const had=document.activeElement&&document.activeElement.getAttribute("aria-label"),keep=new Map();
+  $("mine").hidden=!LS.mine.length;fillRows($("mine").querySelector("ul"),LS.mine,true,keep);
+  fillRows($("open").querySelector("ul"),LS.open,false,keep);$("open").querySelector(".empty").hidden=!!LS.open.length;
+  $("playing").hidden=!LS.live.length;fillRows($("playing").querySelector("ul"),LS.live,false,keep);
   $("held").hidden=!LS.held.length;$("showheld").textContent=(showHeld?"▾ Ocultar":"▸ Mostrar")+" suspendidas ("+LS.held.length+")";$("showheld").setAttribute("aria-expanded",showHeld);
-  const h=$("held").querySelector("ul");h.hidden=!showHeld;h.replaceChildren(...LS.held.map(g=>row(g,false)));
-  if(had){const b=[...$("lobby").querySelectorAll(".list button")].find(x=>x.getAttribute("aria-label")===had);if(b)b.focus()}   // no perder el sitio con el teclado
+  const h=$("held").querySelector("ul");h.hidden=!showHeld;fillRows(h,LS.held,false,keep);
+  made=keep;
+  if(had&&document.activeElement.getAttribute("aria-label")!==had){const b=[...$("lobby").querySelectorAll(".list button")].find(x=>x.getAttribute("aria-label")===had);if(b)b.focus()}   // no perder el sitio con el teclado
 }
 $("showheld").onclick=()=>{showHeld=!showHeld;lobby()};
 let hint=0;
 function tell(t){net(t);clearTimeout(hint);hint=setTimeout(()=>{if($("net").textContent===t)net("")},4000)}
-const noJoin=e=>({taken:"Otra persona ha entrado antes.",not_found:"Esa partida ya no está.",busy:"Tienes otra partida a medias. Acábala antes.",own:"Esa partida es tuya.",users:"Solo pueden entrar usuarios.",many:"Tienes demasiadas partidas suspendidas. Acaba alguna antes.",slow_down:"Demasiados intentos. Espera un poco."}[e.error]||"No se ha podido entrar. Prueba otra vez.");
+const noJoin=e=>({taken:"Otra persona ha entrado antes.",not_found:"Esa partida ya no está.",busy:"Tienes otra partida a medias. Acábala antes.",own:"Esa partida es tuya.",users:"Solo pueden entrar usuarios.",no_guests:"Ahora mismo no se admiten invitados.",many:"Tienes demasiadas partidas suspendidas. Acaba alguna antes.",slow_down:"Demasiados intentos. Espera un poco."}[e.error]||"No se ha podido entrar. Prueba otra vez.");
 async function enterCode(c){
   err("code");$("codetext").value=c;$("code").hidden=false;$("docode").disabled=true;
   try{const g=await api("GET","codes/"+encodeURIComponent(c));await api("POST","games/"+g.id+"/join");goTo("#/p/"+g.id)}
@@ -153,12 +177,12 @@ $("new").onsubmit=async e=>{
   e.preventDefault();if($("donew").disabled)return;
   const v=n=>document.querySelector(`input[name=${n}]:checked`).value;store.set("edu-color",v("color"));store.set("edu-min",v("min"));store.set("edu-watch",v("watch"));$("donew").disabled=true;
   try{const g=await api("POST","games",{color:+v("color"),minutes:+v("min"),watch:+v("watch"),users:v("play")=="users",private:v("play")=="code"});goTo("#/p/"+g.id)}
-  catch(x){err("new",x.error=="busy"?"Ya tienes una partida a medias. Acábala o sal de ella antes.":x.error=="many"?noJoin(x):x.error=="full"?"Hay demasiadas partidas. Prueba más tarde.":"No se ha podido crear. Prueba otra vez.")}
+  catch(x){err("new",x.error=="busy"?"Ya tienes una partida a medias. Acábala o sal de ella antes.":x.error=="many"||x.error=="no_guests"?noJoin(x):x.error=="full"?"Hay demasiadas partidas. Prueba más tarde.":"No se ha podido crear. Prueba otra vez.")}
   $("donew").disabled=false;
 };
-function exitText(){$("logout").textContent=armed=="logout"?LS&&LS.mine.length?"¿Y tus partidas?":"¿Seguro?":"Salir"}
+function exitText(){$("logout").textContent=armed=="logout"?LS&&LS.mine.length&&ME&&ME.guest?"¿Y tus partidas?":"¿Seguro?":"Salir"}
 $("logout").onclick=()=>sure("logout",async()=>{
-  try{await api("DELETE","session");ME=null;location.hash="";route()}catch(e){tell("No se ha podido salir. Prueba otra vez.")}
+  try{await api("DELETE","session");wantLogin=!ME.guest;ME=null;history.replaceState(null,"","#/");await boot()}catch(e){tell("No se ha podido salir. Prueba otra vez.")}
 });
 
 /* ── La partida ── */
@@ -422,4 +446,3 @@ addEventListener("keydown",e=>{
 });
 addEventListener("pagehide",hang);
 addEventListener("pageshow",e=>{if(e.persisted&&line)dial()});
-boot();
