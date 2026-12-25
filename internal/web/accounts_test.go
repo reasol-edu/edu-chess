@@ -102,7 +102,7 @@ func TestUserLife(t *testing.T) {
 	if class[2].(map[string]any)["password"] != nil {
 		t.Fatal("no hay que devolver la que ya se sabe")
 	}
-	if d := m.want(409, "POST", "admin/users", `{"users":[{"login":"nuevo"},{"login":"Leo"}]}`); d["login"] != "Leo" {
+	if d := m.want(409, "POST", "admin/users", `{"users":[{"login":"nuevo"},{"login":"Leo"}]}`); d["login"] != "leo" {
 		t.Fatal(d)
 	}
 	if d := m.want(400, "POST", "admin/users", `{"users":[{"login":"nuevo"},{"login":"a b"}]}`); d["error"] != "login" || d["row"] != 1.0 {

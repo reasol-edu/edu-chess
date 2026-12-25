@@ -27,6 +27,7 @@ func TestLoad(t *testing.T) {
 	var took []time.Duration
 	var wg sync.WaitGroup
 	for i, two := range people {
+		time.Sleep(2 * time.Millisecond) // macOS solo deja 128 conexiones a medio abrir
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
