@@ -22,6 +22,7 @@ desde el navegador de un ordenador, una tableta o un móvil. No hay que instalar
 | Poner en marcha tu propio servidor | [Poner en marcha el servidor](05-servidor.md) |
 | Dar de alta a una clase y decidir quién entra | [Administrar el servidor](06-administrar.md) |
 | Que se pueda jugar desde fuera de tu red | [Abrirlo a Internet](07-internet.md) |
+| Jugar desde un ajedrez con pantalla táctil | [Las pantallas de ajedrez](08-pantallas.md) |
 | Saber qué datos se guardan | [Qué datos guarda](09-datos.md) |
 | Saber cómo está hecho o colaborar | [Cómo está hecho](10-por-dentro.md) |
 

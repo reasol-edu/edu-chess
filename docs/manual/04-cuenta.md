@@ -20,4 +20,4 @@ Está en **Mi cuenta**. Al cambiarla se cierran tus sesiones en los demás naveg
 
 ## Pantallas
 
-En **Mi cuenta** también se vinculan las pantallas de ajedrez, para jugar en ellas con tu usuario sin escribir la contraseña.
+En **Mi cuenta** también se vinculan las pantallas de ajedrez, para jugar en ellas con tu usuario sin escribir la contraseña. Se explica en [Las pantallas de ajedrez](08-pantallas.md).

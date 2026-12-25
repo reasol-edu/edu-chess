@@ -3,7 +3,8 @@
 Servidor para jugar al ajedrez por Internet entre dos personas, desde un navegador o desde las pantallas de
 [esp32-chess](https://github.com/reasol-edu/esp32-chess).
 
-Estado: **fases 0 ([resultados](FASE0.md)) y 1 terminadas**; la siguiente es la 2.
+Estado: **terminadas las seis fases** (de la 0 hay [resultados](FASE0.md)). Sin probar: dos pantallas entre sí, Windows, un móvil de verdad,
+el certificado automático en un servidor público y las acciones de GitHub.
 Lo marcado con ➕ no estaba en la petición y sigue sin confirmar expresamente.
 
 ## 1. Qué es
