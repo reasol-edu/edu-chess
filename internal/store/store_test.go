@@ -50,7 +50,7 @@ func TestGames(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.db")
 	s := open(t, path)
 	left := time.Minute
-	r := match.Record{ID: "p1", Phase: match.Waiting, Creator: match.Player{ID: "g1", Name: "Ana", Guest: true}, Color: match.WantBlack, Minutes: 5, Winner: match.Nobody, Created: time.UnixMilli(1000)}
+	r := match.Record{ID: "p1", Phase: match.Waiting, Creator: match.Player{ID: "g1", Name: "Ana", Guest: true}, Options: match.Options{Color: match.WantBlack, Minutes: 5, Watch: match.Users, Play: match.Everyone, Code: "abc", Cuts: match.DefaultCuts}, Winner: match.Nobody, Created: time.UnixMilli(1000)}
 	check := func(what string) {
 		t.Helper()
 		if err := s.SaveGame(r); err != nil {
@@ -64,6 +64,7 @@ func TestGames(t *testing.T) {
 	r.Phase, r.Started, r.V = match.Playing, time.UnixMilli(2000), 1
 	r.Players = [2]match.Player{{ID: "g2", Name: "Luis", Guest: true}, r.Creator}
 	r.Left = [2]time.Duration{left, 2 * left}
+	r.Gone[1], r.Lost = time.UnixMilli(2500), [2]int{1, 2}
 	check("empezada")
 	for _, u := range []string{"e2e4", "e7e5", "g1f3"} {
 		r.Plies = append(r.Plies, match.Ply{UCI: u, Left: left})
@@ -99,6 +100,26 @@ func TestGames(t *testing.T) {
 	}
 	if p, _ := s.plies("p1"); len(p) != 0 {
 		t.Fatal("quedan jugadas sueltas")
+	}
+}
+
+// Una base de datos de la primera versión se convierte sin perder nada
+func TestMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.db")
+	all := steps
+	steps = steps[:1]
+	s, err := Open(path)
+	steps = all
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("INSERT INTO games VALUES ('p',1,'g1','Ana',1,0,5,'g1','Ana',1,'g2','Luis',1,-1,'',1,1000,2000,1,2,0); INSERT INTO moves VALUES ('p',0,'e2e4',1000)"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	g, err := open(t, path).Game("p")
+	if err != nil || len(g.Plies) != 1 || g.Cuts != match.DefaultCuts || g.Play != match.Everyone || g.Left[1] != 2*time.Second {
+		t.Fatalf("%v %+v", err, g)
 	}
 }
 

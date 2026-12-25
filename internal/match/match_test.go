@@ -14,9 +14,13 @@ type table struct {
 
 var ana, luis = Player{ID: "a", Name: "Ana", Guest: true}, Player{ID: "l", Name: "Luis", Guest: true}
 
+func opts(c Color, minutes int) Options {
+	return Options{Color: c, Minutes: minutes, Play: Everyone, Cuts: DefaultCuts}
+}
+
 func sit(t *testing.T, minutes int) *table {
 	x := &table{t: t, now: time.Unix(1000, 0)}
-	x.m = New("p1", ana, WantWhite, minutes, x.now)
+	x.m = New("p1", ana, opts(WantWhite, minutes), x.now)
 	x.m.Connect("a", x.now)
 	if r := x.m.Join(luis, false, x.now); r != OK {
 		t.Fatal(r)
@@ -67,7 +71,7 @@ func TestSeats(t *testing.T) {
 		coin  bool
 		ana   Side
 	}{{WantWhite, false, White}, {WantBlack, true, Black}, {Random, true, White}, {Random, false, Black}} {
-		m := New("x", ana, c.color, 5, now)
+		m := New("x", ana, opts(c.color, 5), now)
 		m.Connect("a", now)
 		if m.Join(ana, true, now) != NotNow {
 			t.Fatal("juega contra sí misma")
@@ -217,11 +221,15 @@ func TestSaveAndRestore(t *testing.T) {
 	x.play("e2e4 e7e5 g1f3")
 	x.pass(10*time.Second, "al")
 	r := x.m.Record()
-	m, err := Restore(r)
+	back := x.now.Add(47 * time.Hour)
+	m, err := Restore(r, back)
 	if err != nil {
 		t.Fatal(err)
 	}
-	later := x.now.Add(48 * time.Hour)
+	if m.Suspended(back) || m.Absent(White, back.Add(time.Minute)) != time.Minute {
+		t.Fatal("el tiempo con el servidor cerrado no es una ausencia")
+	}
+	later := back.Add(time.Hour)
 	if v := m.View("l", later); v.N != 3 || v.Board != x.m.g.Board() || v.Run || v.Left[1] != 300000 || !m.Suspended(later) || v.H != x.m.hash() {
 		t.Fatalf("%+v", v)
 	}
@@ -241,21 +249,21 @@ func TestSaveAndRestore(t *testing.T) {
 		t.Fatal("no vuelve atrás")
 	}
 	r.Plies[0].UCI = "e2e5"
-	if _, err := Restore(r); err == nil {
+	if _, err := Restore(r, x.now); err == nil {
 		t.Fatal("se traga una partida imposible")
 	}
 }
 
 func TestWaiting(t *testing.T) {
 	now := time.Unix(1000, 0)
-	m := New("x", ana, Random, 0, now)
+	m := New("x", ana, opts(Random, 0), now)
 	m.Connect("a", now)
 	m.Disconnect("a", now)
 	m.Tick(now.Add(3 * time.Second))
-	if m.Abandoned(now.Add(30*time.Second)) || !m.Abandoned(now.Add(61*time.Second)) {
+	if m.Withdrawn(now.Add(30*time.Second)) || !m.Withdrawn(now.Add(61*time.Second)) {
 		t.Fatal("caducidad")
 	}
-	if v := New("x", ana, Random, 5, now).View("a", now); v.Left != [2]int64{300000, 300000} {
+	if v := New("x", ana, opts(Random, 5), now).View("a", now); v.Left != [2]int64{300000, 300000} {
 		t.Fatal("el reloj antes de empezar", v.Left)
 	}
 	if !m.Has("a") || m.Has("l") || m.Has("") {
@@ -278,5 +286,116 @@ func TestView(t *testing.T) {
 	}
 	if s := Spanish("Rxb1=Q+"); s != "Txb1=D+" {
 		t.Fatal(s)
+	}
+}
+
+func TestDraw(t *testing.T) {
+	x := sit(t, 0)
+	x.play("e2e4")
+	x.want("demasiado pronto", x.do("a", "draw", "") == NotNow)
+	x.play("e7e5")
+	x.want("ofrece", x.do("l", "draw", "") == OK && x.m.View("a", x.now).Draw == 2 && x.do("l", "drawyes", "") == NotNow)
+	x.want("no", x.do("a", "drawno", "") == OK && x.m.View("l", x.now).Draw == 3 && x.do("l", "draw", "") == NotNow)
+	x.want("el otro sí puede", x.do("a", "draw", "") == OK)
+	x.play("g1f3")
+	x.want("al mover, caduca", x.m.View("l", x.now).Draw == 0 && x.do("l", "drawyes", "") == NotNow)
+	x.want("acuerdo", x.do("l", "draw", "") == OK && x.do("a", "drawyes", "") == OK && x.m.r.Reason == ByAgreement && x.m.r.Winner == Nobody)
+}
+
+func TestRematch(t *testing.T) {
+	x := sit(t, 5)
+	x.want("aún no", x.do("a", "again", "") == NotNow)
+	x.play("e2e4")
+	x.do("a", "resign", "")
+	x.want("uno", x.do("a", "again", "") == OK && x.do("a", "again", "") == Repeated && !x.m.Agreed() && x.m.View("l", x.now).Again == 2)
+	x.want("los dos", x.do("l", "again", "") == OK && x.m.Agreed())
+	n := x.m.Rematch("p2", x.now)
+	x.want("colores cambiados", n.Side("a") == Black && n.Side("l") == White && n.Phase() == Playing && !x.m.Agreed() && x.m.View("a", x.now).Next == "p2")
+	if v := n.View("l", x.now); v.Left[0] != 300000 || v.Legal == "" || !v.Here[0] {
+		t.Fatalf("%+v", v)
+	}
+}
+
+func TestThirdCutDoesNotStopTheClock(t *testing.T) {
+	x := sit(t, 5)
+	x.play("e2e4")
+	for i := 1; i <= 2; i++ {
+		x.pass(10*time.Second, "a")
+		x.want("se para", !x.m.ticking && x.m.r.Lost[Black] == i)
+		x.pass(5*time.Second, "al")
+	}
+	x.want("ha gastado 9 s", x.left(Black) == 291)
+	x.pass(20*time.Second, "a")
+	x.want("el tercero ya no", !x.m.seats[Black].up && x.m.ticking && x.left(Black) == 271 && x.m.View("a", x.now).Spent[1])
+	x.pass(280*time.Second, "a")
+	x.want("y pierde por tiempo", x.m.r.Reason == ByTime && x.m.r.Winner == White)
+
+	x = sit(t, 5)
+	x.play("e2e4")
+	for range 3 {
+		x.pass(10*time.Second, "a")
+		x.pass(time.Second, "al")
+	}
+	x.play("e7e5")
+	x.pass(30*time.Second, "a")
+	x.want("si le toca al que está, se para el suyo", !x.m.ticking && x.left(White) >= 299)
+
+	x = sit(t, 5)
+	x.play("e2e4")
+	for range 5 {
+		x.pass(10*time.Second, "")
+		x.pass(time.Second, "al")
+	}
+	x.want("si se van los dos, no cuenta", x.m.r.Lost == [2]int{})
+}
+
+func TestClaimAndVoid(t *testing.T) {
+	x := sit(t, 0)
+	x.m.r.Cuts.Claim, x.m.r.Cuts.Void = day, 2*day
+	x.play("e2e4")
+	x.pass(10*time.Second, "a")
+	x.want("aún no", x.do("a", "claim", "") == NotNow && x.m.View("a", x.now).Due == 0)
+	x.pass(80*time.Second, "a")
+	x.want("suspendida", x.m.Suspended(x.now) && x.m.View("a", x.now).Due > 0)
+	m, _ := Restore(x.m.Record(), x.now.Add(day)) // el servidor se reinicia: la ausencia de Luis sigue contando
+	x.now = x.now.Add(day)
+	x.m = m
+	x.want("hay que estar", x.do("a", "claim", "") == NotNow)
+	x.m.Connect("a", x.now)
+	x.want("el ausente no puede", x.do("l", "claim", "") == NotNow)
+	x.want("ganada", x.m.View("a", x.now).Claim && x.do("a", "claim", "") == OK && x.m.r.Reason == ByAbsence && x.m.r.Winner == White)
+
+	x = sit(t, 0)
+	x.m.r.Cuts.Void = 2 * day
+	x.play("e2e4")
+	x.pass(20*time.Second, "")
+	x.now = x.now.Add(2*day - time.Minute)
+	x.m.Tick(x.now)
+	x.want("todavía", x.m.r.Phase == Playing)
+	x.now = x.now.Add(time.Minute)
+	_, save := x.m.Tick(x.now)
+	x.want("anulada", save && x.m.r.Reason == Abandoned && x.m.r.Winner == Nobody)
+}
+
+func TestOptions(t *testing.T) {
+	ok := opts(Random, 5)
+	if !ok.Valid() {
+		t.Fatal()
+	}
+	for i, f := range []func(*Options){func(o *Options) { o.Minutes = 4 }, func(o *Options) { o.Play = NoOne }, func(o *Options) { o.Watch = 7 }, func(o *Options) { o.Cuts.Grace = time.Second },
+		func(o *Options) { o.Cuts.Claim = time.Hour }, func(o *Options) { o.Cuts.Limit = 21 }} {
+		o := ok
+		if f(&o); o.Valid() {
+			t.Error(i)
+		}
+	}
+	user := Player{ID: "u1"}
+	if NoOne.Allows(user) || !Users.Allows(user) || Users.Allows(ana) || !Everyone.Allows(ana) {
+		t.Fatal("quién puede")
+	}
+	o := ok
+	o.Play = Users
+	if m := New("x", user, o, time.Unix(1, 0)); m.Join(luis, true, time.Unix(1, 0)) != NotNow {
+		t.Fatal("entra un invitado")
 	}
 }

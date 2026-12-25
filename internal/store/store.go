@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -48,6 +49,18 @@ CREATE TABLE moves (
 	left INTEGER NOT NULL,          -- ms que le quedaban a quien la jugó
 	PRIMARY KEY (game, n)
 ) STRICT, WITHOUT ROWID;
+`, `
+ALTER TABLE games ADD COLUMN watch     INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE games ADD COLUMN play      INTEGER NOT NULL DEFAULT 2;
+ALTER TABLE games ADD COLUMN code      TEXT NOT NULL DEFAULT '';
+ALTER TABLE games ADD COLUMN cut_grace INTEGER NOT NULL DEFAULT 60;       -- segundos
+ALTER TABLE games ADD COLUMN cut_claim INTEGER NOT NULL DEFAULT 604800;
+ALTER TABLE games ADD COLUMN cut_void  INTEGER NOT NULL DEFAULT 2592000;
+ALTER TABLE games ADD COLUMN cut_limit INTEGER NOT NULL DEFAULT 3;
+ALTER TABLE games ADD COLUMN gone_w    INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE games ADD COLUMN gone_b    INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE games ADD COLUMN lost_w    INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE games ADD COLUMN lost_b    INTEGER NOT NULL DEFAULT 0;
 `}
 
 type Store struct{ db *sql.DB }
@@ -165,16 +178,24 @@ func (s *Store) DropGuest(token string) error {
 
 // ── Partidas ─────────────────────────────────────────────────────────────
 
+const columns = `id, phase, creator, creator_name, creator_guest, color, minutes, white, white_name, white_guest, black, black_name, black_guest,
+	winner, reason, v, left_w, left_b, created, started, ended, watch, play, code, cut_grace, cut_claim, cut_void, cut_limit, gone_w, gone_b, lost_w, lost_b`
+
+func secs(d time.Duration) int64 { return int64(d / time.Second) }
+
 // SaveGame guarda la partida tal como está. De las jugadas solo toca las que han cambiado al final de la lista.
 func (s *Store) SaveGame(r match.Record) error {
 	return s.tx(func(tx *sql.Tx) error {
 		w, b := r.Players[0], r.Players[1]
-		_, err := tx.Exec(`INSERT INTO games VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO UPDATE SET
+		c := r.Cuts
+		_, err := tx.Exec("INSERT INTO games ("+columns+") VALUES (?"+strings.Repeat(",?", strings.Count(columns, ","))+`) ON CONFLICT (id) DO UPDATE SET
 			phase=excluded.phase, white=excluded.white, white_name=excluded.white_name, white_guest=excluded.white_guest,
 			black=excluded.black, black_name=excluded.black_name, black_guest=excluded.black_guest, winner=excluded.winner, reason=excluded.reason,
-			v=excluded.v, left_w=excluded.left_w, left_b=excluded.left_b, started=excluded.started, ended=excluded.ended`,
+			v=excluded.v, left_w=excluded.left_w, left_b=excluded.left_b, started=excluded.started, ended=excluded.ended,
+			gone_w=excluded.gone_w, gone_b=excluded.gone_b, lost_w=excluded.lost_w, lost_b=excluded.lost_b`,
 			r.ID, r.Phase, r.Creator.ID, r.Creator.Name, r.Creator.Guest, r.Color, r.Minutes, w.ID, w.Name, w.Guest, b.ID, b.Name, b.Guest, r.Winner, r.Reason, r.V,
-			r.Left[0].Milliseconds(), r.Left[1].Milliseconds(), ms(r.Created), ms(r.Started), ms(r.Ended))
+			r.Left[0].Milliseconds(), r.Left[1].Milliseconds(), ms(r.Created), ms(r.Started), ms(r.Ended),
+			r.Watch, r.Play, r.Code, secs(c.Grace), secs(c.Claim), secs(c.Void), c.Limit, ms(r.Gone[0]), ms(r.Gone[1]), r.Lost[0], r.Lost[1])
 		if err != nil {
 			return err
 		}
@@ -205,7 +226,7 @@ func (s *Store) DeleteGame(id string) error {
 }
 
 func (s *Store) load(where string, args ...any) ([]match.Record, error) {
-	rows, err := s.db.Query("SELECT * FROM games WHERE "+where, args...)
+	rows, err := s.db.Query("SELECT "+columns+" FROM games WHERE "+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -213,14 +234,17 @@ func (s *Store) load(where string, args ...any) ([]match.Record, error) {
 	for rows.Next() {
 		var r match.Record
 		w, b := &r.Players[0], &r.Players[1]
-		var lw, lb, created, started, ended int64
+		var lw, lb, created, started, ended, grace, claim, void, gw, gb int64
 		if err := rows.Scan(&r.ID, &r.Phase, &r.Creator.ID, &r.Creator.Name, &r.Creator.Guest, &r.Color, &r.Minutes, &w.ID, &w.Name, &w.Guest, &b.ID, &b.Name, &b.Guest,
-			&r.Winner, &r.Reason, &r.V, &lw, &lb, &created, &started, &ended); err != nil {
+			&r.Winner, &r.Reason, &r.V, &lw, &lb, &created, &started, &ended,
+			&r.Watch, &r.Play, &r.Code, &grace, &claim, &void, &r.Cuts.Limit, &gw, &gb, &r.Lost[0], &r.Lost[1]); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		r.Left = [2]time.Duration{time.Duration(lw) * time.Millisecond, time.Duration(lb) * time.Millisecond}
 		r.Created, r.Started, r.Ended = when(created), when(started), when(ended)
+		r.Cuts.Grace, r.Cuts.Claim, r.Cuts.Void = time.Duration(grace)*time.Second, time.Duration(claim)*time.Second, time.Duration(void)*time.Second
+		r.Gone = [2]time.Time{when(gw), when(gb)}
 		out = append(out, r)
 	}
 	rows.Close()

@@ -27,14 +27,24 @@ type View struct {
 	Me    Side      `json:"me"`
 	Undo  int       `json:"u"` // 0 nada, 1 lo he pedido, 2 me lo piden, 3 me han dicho que no
 	CanU  bool      `json:"cu"`
-	Legal string    `json:"l"`    // "e2e3e4 g1f3h3": origen y destinos
-	Want  Color     `json:"want"` // esperando rival: el color que pidió
+	Legal string    `json:"l"`               // "e2e3e4 g1f3h3": origen y destinos
+	Want  Color     `json:"want"`            // esperando rival: el color que pidió
+	Code  string    `json:"code,omitempty"`  // y el código para entrar, si es privada
+	Draw  int       `json:"d"`               // tablas: como Undo
+	CanD  bool      `json:"cd"`              // puede ofrecerlas
+	Again int       `json:"r"`               // revancha: 1 la quiero, 2 la quiere el rival, 3 los dos
+	Next  string    `json:"next,omitempty"`  // y la partida en la que se juega
+	Hold  bool      `json:"hold,omitempty"`  // suspendida
+	Claim bool      `json:"claim,omitempty"` // puede darla por ganada
+	Due   int64     `json:"due,omitempty"`   // ms que faltan para poder
+	Spent [2]bool   `json:"spent"`           // a quién ya no se le para el reloj
+	Eyes  int       `json:"eyes"`            // cuántos miran
 }
 
 func (m *Match) View(id string, now time.Time) View {
 	me := m.Side(id)
 	v := View{ID: m.r.ID, V: m.r.V, Phase: m.r.Phase, N: m.g.Plies(), H: m.hash(), Board: m.g.Board(), White: m.g.WhiteToMove(), Win: m.r.Winner,
-		Why: m.r.Reason, Min: m.r.Minutes, Run: m.ticking, Me: me, Want: m.r.Color}
+		Why: m.r.Reason, Min: m.r.Minutes, Run: m.ticking, Me: me, Want: m.r.Color, Hold: m.Suspended(now), Spent: [2]bool{m.spent(White), m.spent(Black)}}
 	if v.N > 0 {
 		v.Last = m.g.Last() + " " + Spanish(m.g.LastSAN())
 		v.Check = strings.ContainsAny(v.Last, "+#")
@@ -45,17 +55,25 @@ func (m *Match) View(id string, now time.Time) View {
 	}
 	if m.r.Phase == Waiting {
 		v.Names[0], v.Guest[0] = m.r.Creator.Name, m.r.Creator.Guest
+		if id == m.r.Creator.ID {
+			v.Code = m.r.Code
+		}
 	}
 	if me == Nobody {
 		return v
 	}
-	switch {
-	case m.at(m.undo, me):
-		v.Undo = 1
-	case m.at(m.undo, me.Other()):
-		v.Undo = 2
-	case m.at(m.refused, me):
-		v.Undo = 3
+	v.Undo, v.Draw = m.asked(m.undo, m.refused, me), m.asked(m.draw, m.noDraw, me)
+	v.CanD = v.Draw == 0 && m.r.Phase == Playing && v.N >= 2
+	v.Next = m.next
+	if m.again[me] {
+		v.Again = 1
+	}
+	if m.again[me.Other()] {
+		v.Again |= 2
+	}
+	v.Claim = m.CanClaim(me, now)
+	if v.Hold && !v.Claim && m.r.Cuts.Claim > 0 && m.Absent(me.Other(), now) > 0 {
+		v.Due = (m.r.Cuts.Claim - m.Absent(me.Other(), now)).Milliseconds()
 	}
 	v.CanU = v.Undo == 0 && m.CanUndo(me)
 	if m.r.Phase == Playing && m.turn() == me {
@@ -120,4 +138,16 @@ func contains(list, sq string) bool {
 		}
 	}
 	return false
+}
+
+func (m *Match) asked(k, no mark, me Side) int {
+	switch {
+	case m.at(k, me):
+		return 1
+	case m.at(k, me.Other()):
+		return 2
+	case m.at(no, me):
+		return 3
+	}
+	return 0
 }

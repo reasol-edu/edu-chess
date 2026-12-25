@@ -22,10 +22,13 @@ var (
 	ErrBusy     = errors.New("ya tienes una partida a medias")
 	ErrOptions  = errors.New("opciones no válidas")
 	ErrFull     = errors.New("hay demasiadas partidas")
+	ErrMany     = errors.New("tienes demasiadas partidas suspendidas")
+	ErrUsers    = errors.New("solo pueden entrar usuarios")
 )
 
 const (
 	maxLive = 1000        // partidas sin acabar
+	maxHeld = 10          // suspendidas por persona
 	keep    = time.Minute // una partida acabada que nadie mira se queda este rato en memoria
 )
 
@@ -36,18 +39,20 @@ type Lobby struct {
 	mu     sync.Mutex
 	tables map[string]*table
 	subs   map[chan struct{}]bool
+	cuts   match.Cuts // las de las partidas nuevas
 }
 
 type table struct {
 	mu   sync.Mutex
 	m    *match.Match
 	subs map[chan struct{}]bool
+	eyes int       // cuántos miran sin jugar
 	idle time.Time // desde cuándo no la sigue nadie
 	dead bool      // retirada o descargada: hay que volver a buscarla
 }
 
 func New(st *store.Store, now func() time.Time) (*Lobby, error) {
-	l := &Lobby{st: st, now: now, tables: map[string]*table{}, subs: map[chan struct{}]bool{}}
+	l := &Lobby{st: st, now: now, tables: map[string]*table{}, subs: map[chan struct{}]bool{}, cuts: match.DefaultCuts}
 	live, err := st.Live()
 	if err != nil {
 		return nil, err
@@ -59,7 +64,7 @@ func New(st *store.Store, now func() time.Time) (*Lobby, error) {
 			}
 			continue
 		}
-		m, err := match.Restore(r)
+		m, err := match.Restore(r, now())
 		if err != nil {
 			log.Printf("la partida %s no se puede recuperar: %v", r.ID, err)
 			continue
@@ -126,7 +131,10 @@ func (l *Lobby) Tick() {
 			wake(t.subs)
 		}
 		news = news || changed || was != t.m.Suspended(now)
-		id, abandoned := t.m.ID(), t.m.Abandoned(now)
+		if was != t.m.Suspended(now) {
+			wake(t.subs)
+		}
+		id, abandoned := t.m.ID(), t.m.Withdrawn(now)
 		unload := t.m.Phase() == match.Over && len(t.subs) == 0 && now.Sub(t.idle) > keep
 		t.mu.Unlock()
 		if abandoned || unload {
@@ -145,7 +153,7 @@ func (l *Lobby) drop(id string, t *table, erase bool) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := l.now()
-	if erase && !t.m.Abandoned(now) || !erase && len(t.subs) > 0 { // ha cambiado mientras tanto
+	if erase && !t.m.Withdrawn(now) || !erase && len(t.subs) > 0 { // ha cambiado mientras tanto
 		return false
 	}
 	if erase {
@@ -175,10 +183,10 @@ func (t *table) save(l *Lobby, before match.Record, now time.Time) bool {
 
 // ── Crear y entrar ───────────────────────────────────────────────────────
 
-// newID: 10 letras y cifras al azar, sin las que se confunden.
-func newID() string {
+// newID: letras y cifras al azar, sin las que se confunden.
+func newID(n int) string {
 	const abc = "abcdefghjkmnpqrstuvwxyz23456789"
-	b := make([]byte, 0, 10)
+	b := make([]byte, 0, n)
 	for r := make([]byte, 1); len(b) < cap(b); {
 		rand.Read(r)
 		if int(r[0]) < 256/len(abc)*len(abc) {
@@ -190,35 +198,53 @@ func newID() string {
 
 func coin() bool { b := make([]byte, 1); rand.Read(b); return b[0]&1 == 1 }
 
-// busy: la partida que alguien tiene a medias, si no está suspendida. Con l.mu cogido.
-func (l *Lobby) busy(id string, now time.Time) string {
-	for _, t := range l.tables {
-		t.mu.Lock()
-		mine := t.m.Has(id) && t.m.Phase() != match.Over && !t.m.Suspended(now)
-		gid := t.m.ID()
-		t.mu.Unlock()
-		if mine {
-			return gid
-		}
-	}
-	return ""
-}
-
-// Create abre una partida que busca rival. Con ErrBusy, devuelve la que ya tenía.
-func (l *Lobby) Create(p match.Player, color match.Color, minutes int) (string, error) {
-	if color < match.Random || color > match.WantBlack || !slices.Contains(match.Minutes, minutes) {
-		return "", ErrOptions
-	}
+// SetCuts cambia las reglas de los cortes de las partidas que se creen desde ahora.
+func (l *Lobby) SetCuts(c match.Cuts) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := l.now()
-	if g := l.busy(p.ID, now); g != "" {
-		return g, ErrBusy
+	l.cuts = c
+}
+
+// free comprueba que alguien puede empezar otra partida. Si no, dice cuál tiene a medias. Con l.mu cogido.
+func (l *Lobby) free(id string, now time.Time) (string, error) {
+	held := 0
+	for _, t := range l.tables {
+		t.mu.Lock()
+		mine, held1, gid := t.m.Has(id) && t.m.Phase() != match.Over, t.m.Suspended(now), t.m.ID()
+		t.mu.Unlock()
+		if !mine {
+			continue
+		}
+		if !held1 {
+			return gid, ErrBusy
+		}
+		held++
+	}
+	if held >= maxHeld {
+		return "", ErrMany
 	}
 	if len(l.tables) >= maxLive {
 		return "", ErrFull
 	}
-	m := match.New(newID(), p, color, minutes, now)
+	return "", nil
+}
+
+// Create abre una partida que busca rival; `private` la deja fuera de la lista y le pone un código. Con ErrBusy, devuelve la que ya tenía.
+func (l *Lobby) Create(p match.Player, o match.Options, private bool) (string, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	o.Cuts, o.Code = l.cuts, ""
+	if private {
+		o.Code = l.newCode()
+	}
+	if !o.Valid() || o.Play == match.Users && p.Guest {
+		return "", ErrOptions
+	}
+	now := l.now()
+	if g, err := l.free(p.ID, now); err != nil {
+		return g, err
+	}
+	m := match.New(newID(10), p, o, now)
 	// Cuenta como presente mientras abre la partida
 	m.Connect(p.ID, now)
 	m.Disconnect(p.ID, now)
@@ -230,6 +256,38 @@ func (l *Lobby) Create(p match.Player, color match.Color, minutes int) (string, 
 	return m.ID(), nil
 }
 
+// newCode: seis letras y cifras que no use otra partida que busque rival. Con l.mu cogido.
+func (l *Lobby) newCode() string {
+	for {
+		if c := newID(6); l.coded(c) == nil {
+			return c
+		}
+	}
+}
+
+func (l *Lobby) coded(code string) *table {
+	for _, t := range l.tables {
+		t.mu.Lock()
+		same := t.m.Phase() == match.Waiting && t.m.Options().Code == code
+		t.mu.Unlock()
+		if same {
+			return t
+		}
+	}
+	return nil
+}
+
+// ByCode busca la partida que espera con ese código (da igual mayúsculas, espacios o guiones).
+func (l *Lobby) ByCode(code string) (string, error) {
+	code = strings.NewReplacer(" ", "", "-", "").Replace(strings.ToLower(code))
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if t := l.coded(code); t != nil && code != "" {
+		return t.m.ID(), nil
+	}
+	return "", ErrNotFound
+}
+
 // Join sienta a alguien. El primero que llega se queda el sitio.
 func (l *Lobby) Join(p match.Player, id string) error {
 	l.mu.Lock()
@@ -239,7 +297,7 @@ func (l *Lobby) Join(p match.Player, id string) error {
 		return ErrNotFound
 	}
 	t.mu.Lock()
-	mine, own := t.m.Side(p.ID) != match.Nobody, t.m.Has(p.ID)
+	mine, own, who := t.m.Side(p.ID) != match.Nobody, t.m.Has(p.ID), t.m.Options().Play
 	t.mu.Unlock()
 	if mine { // ya estaba dentro: habrá repetido la petición
 		return nil
@@ -247,8 +305,11 @@ func (l *Lobby) Join(p match.Player, id string) error {
 	if own {
 		return ErrOwn
 	}
-	if l.busy(p.ID, now) != "" {
-		return ErrBusy
+	if !who.Allows(p) {
+		return ErrUsers
+	}
+	if _, err := l.free(p.ID, now); err != nil && err != ErrFull {
+		return err
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -260,6 +321,39 @@ func (l *Lobby) Join(p match.Player, id string) error {
 		t.m.Rollback(before, now)
 		return err
 	}
+	wake(t.subs)
+	wake(l.subs)
+	return nil
+}
+
+// rematch empieza la revancha si la quieren los dos. Si alguno se ha metido en otra partida, se olvida.
+func (l *Lobby) rematch(t *table) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	t.mu.Lock()
+	agreed, r := t.m.Agreed(), t.m.Record()
+	t.mu.Unlock()
+	if !agreed {
+		return nil
+	}
+	for _, p := range r.Players {
+		if _, err := l.free(p.ID, now); err != nil {
+			t.mu.Lock()
+			t.m.Forgive(p.ID)
+			wake(t.subs)
+			t.mu.Unlock()
+			return err
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	n := t.m.Rematch(newID(10), now)
+	if err := l.st.SaveGame(n.Record()); err != nil {
+		t.m.NoRematch()
+		return err
+	}
+	l.tables[n.ID()] = newTable(n, now)
 	wake(t.subs)
 	wake(l.subs)
 	return nil
@@ -293,8 +387,9 @@ func (l *Lobby) Withdraw(p match.Player, id string) error {
 
 // ── Seguir una partida ───────────────────────────────────────────────────
 
-// find devuelve la mesa si es de esa persona; si ya no está en memoria, la busca en el disco. Con l.mu cogido.
-func (l *Lobby) find(id, who string) (*table, error) {
+// find devuelve la mesa si esa persona juega en ella o, con `watch`, si puede mirarla. Si ya no está en memoria, la busca en el disco.
+// Con l.mu cogido.
+func (l *Lobby) find(id string, p match.Player, watch bool) (*table, error) {
 	t := l.tables[id]
 	if t == nil {
 		r, err := l.st.Game(id)
@@ -304,48 +399,54 @@ func (l *Lobby) find(id, who string) (*table, error) {
 		if err != nil {
 			return nil, err
 		}
-		m, err := match.Restore(r)
+		m, err := match.Restore(r, l.now())
 		if err != nil {
 			return nil, err
 		}
 		t = newTable(m, l.now())
-		if m.Has(who) { // no se carga por la petición de un extraño
-			l.tables[id] = t
-		}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.m.Has(who) {
+	if !t.m.Has(p.ID) && !(watch && visible(t.m, p)) {
 		return nil, ErrNotFound // no se dice que existe
 	}
+	l.tables[id] = t // no se carga por la petición de un extraño
 	return t, nil
 }
 
-func (l *Lobby) table(id, who string) (*table, error) {
+func visible(m *match.Match, p match.Player) bool {
+	return m.Phase() != match.Waiting && m.Options().Watch.Allows(p)
+}
+
+func (l *Lobby) table(id string, p match.Player, watch bool) (*table, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.find(id, who)
+	return l.find(id, p, watch)
 }
 
-// Seat es la conexión en directo de un jugador con su partida.
+// Seat es la conexión en directo con una partida, de quien la juega o de quien la mira.
 type Seat struct {
-	C  chan struct{} // hay algo nuevo que ver
-	l  *Lobby
-	t  *table
-	id string
+	C chan struct{} // hay algo nuevo que ver
+	l *Lobby
+	t *table
+	p match.Player
 }
 
-func (l *Lobby) Sit(id, who string) (*Seat, error) {
+func (l *Lobby) Sit(id string, p match.Player) (*Seat, error) {
 	l.mu.Lock()
-	t, err := l.find(id, who)
+	t, err := l.find(id, p, true)
 	if err != nil {
 		l.mu.Unlock()
 		return nil, err
 	}
-	s := &Seat{C: make(chan struct{}, 1), l: l, t: t, id: who}
+	s := &Seat{C: make(chan struct{}, 1), l: l, t: t, p: p}
 	t.mu.Lock()
 	t.subs[s.C] = true
-	t.m.Connect(who, l.now())
+	if t.m.Has(p.ID) {
+		t.m.Connect(p.ID, l.now())
+	} else {
+		t.eyes++
+	}
 	wake(t.subs)
 	t.mu.Unlock()
 	wake(l.subs)
@@ -357,7 +458,9 @@ func (l *Lobby) Sit(id, who string) (*Seat, error) {
 func (s *Seat) View() (match.View, bool) {
 	s.t.mu.Lock()
 	defer s.t.mu.Unlock()
-	return s.t.m.View(s.id, s.l.now()), !s.t.dead
+	v := s.t.m.View(s.p.ID, s.l.now())
+	v.Eyes = s.t.eyes
+	return v, !s.t.dead
 }
 
 func (s *Seat) Leave() {
@@ -366,11 +469,17 @@ func (s *Seat) Leave() {
 	now := s.l.now()
 	delete(s.t.subs, s.C)
 	s.t.idle = now
-	s.t.m.Disconnect(s.id, now)
+	if s.t.m.Has(s.p.ID) {
+		s.t.m.Disconnect(s.p.ID, now)
+		s.t.m.Forgive(s.p.ID) // quien se va no quiere la revancha
+	} else {
+		s.t.eyes--
+	}
+	wake(s.t.subs)
 }
 
-func (l *Lobby) Moves(id, who string) (string, error) {
-	t, err := l.table(id, who)
+func (l *Lobby) Moves(id string, p match.Player) (string, error) {
+	t, err := l.table(id, p, true)
 	if err != nil {
 		return "", err
 	}
@@ -380,32 +489,32 @@ func (l *Lobby) Moves(id, who string) (string, error) {
 }
 
 // Heard: un jugador da señales de vida.
-func (l *Lobby) Heard(id, who string, hidden bool) error {
-	t, err := l.table(id, who)
+func (l *Lobby) Heard(id string, p match.Player, hidden bool) error {
+	t, err := l.table(id, p, false)
 	if err != nil {
 		return err
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := l.now()
-	before := t.m.View(who, now)
-	t.m.Heard(who, hidden, now)
-	if after := t.m.View(who, now); after.Here != before.Here || after.Run != before.Run {
+	before := t.m.View(p.ID, now)
+	t.m.Heard(p.ID, hidden, now)
+	if after := t.m.View(p.ID, now); after.Here != before.Here || after.Run != before.Run {
 		wake(t.subs)
 	}
 	return nil
 }
 
 // Do ejecuta una orden. Contesta cuando ya está guardada.
-func (l *Lobby) Do(id, who string, o match.Order) (match.Reply, error) {
-	t, err := l.table(id, who)
+func (l *Lobby) Do(id string, p match.Player, o match.Order) (match.Reply, error) {
+	t, err := l.table(id, p, false)
 	if err != nil {
 		return "", err
 	}
 	t.mu.Lock()
 	now := l.now()
 	before := t.m.Record()
-	r, save := t.m.Do(who, o, now)
+	r, save := t.m.Do(p.ID, o, now)
 	if save && !t.save(l, before, now) {
 		t.mu.Unlock()
 		return "", errors.New("no se ha podido guardar")
@@ -413,7 +522,13 @@ func (l *Lobby) Do(id, who string, o match.Order) (match.Reply, error) {
 	if save || r == match.OK {
 		wake(t.subs)
 	}
+	agreed := t.m.Agreed()
 	t.mu.Unlock()
+	if agreed {
+		if err := l.rematch(t); err != nil {
+			return "", err
+		}
+	}
 	if save {
 		l.changed()
 	}
@@ -425,51 +540,72 @@ func (l *Lobby) Do(id, who string, o match.Order) (match.Reply, error) {
 type Row struct {
 	ID    string      `json:"id"`
 	Phase match.Phase `json:"ph"`
-	Rival string      `json:"rival"` // o quien la creó, si busca rival
-	Guest bool        `json:"guest"`
+	Rival string      `json:"rival,omitempty"` // o quien la creó, si busca rival
+	Guest bool        `json:"guest,omitempty"`
 	Color int         `json:"color"` // el que te toca: 0 blancas, 1 negras, -1 al azar
 	Min   int         `json:"min"`
 	N     int         `json:"n"`
-	Turn  bool        `json:"turn"` // te toca
-	Here  bool        `json:"here"` // el rival está conectado
+	Turn  bool        `json:"turn,omitempty"`  // te toca
+	Here  bool        `json:"here,omitempty"`  // el rival está conectado
+	Hold  bool        `json:"hold,omitempty"`  // suspendida
+	Code  bool        `json:"code,omitempty"`  // la mía es privada
+	Users bool        `json:"users,omitempty"` // solo para usuarios
+	Names []string    `json:"names,omitempty"` // las de otros: blancas y negras
+	See   bool        `json:"see,omitempty"`   // y si puedes mirarla
 	at    time.Time
 }
 
 type List struct {
 	Mine []Row `json:"mine"`
 	Open []Row `json:"open"`
+	Live []Row `json:"live"` // las que juegan otros
+	Held []Row `json:"held"` // y las que tienen suspendidas
 }
 
-// For prepara la lista de alguien: lo que tiene a medias y lo que busca rival.
-func (l *Lobby) For(who string) List {
+// For prepara la lista de alguien.
+func (l *Lobby) For(p match.Player) List {
 	now := l.now()
-	out := List{Mine: []Row{}, Open: []Row{}}
+	out := List{Mine: []Row{}, Open: []Row{}, Live: []Row{}, Held: []Row{}}
 	for _, t := range l.all() {
 		t.mu.Lock()
 		m := t.m
-		r := m.Record()
-		mine := m.Has(who)
-		row := Row{ID: r.ID, Phase: r.Phase, Rival: r.Creator.Name, Guest: r.Creator.Guest, Min: r.Minutes, N: len(r.Plies), at: r.Created}
+		if t.dead || m.Phase() == match.Over {
+			t.mu.Unlock()
+			continue
+		}
+		o, mine, who := m.Options(), m.Has(p.ID), m.Players()
+		row := Row{ID: m.ID(), Phase: m.Phase(), Min: o.Minutes, N: m.Game().Plies(), Hold: m.Suspended(now), Users: o.Play == match.Users, at: m.Created()}
 		switch {
-		case t.dead || r.Phase == match.Over:
-		case r.Phase == match.Waiting:
-			row.Color = map[match.Color]int{match.Random: -1, match.WantWhite: 1, match.WantBlack: 0}[r.Color]
+		case m.Phase() == match.Waiting:
+			row.Rival, row.Guest, row.Code = m.Creator().Name, m.Creator().Guest, mine && o.Code != ""
+			row.Color = map[match.Color]int{match.Random: -1, match.WantWhite: 1, match.WantBlack: 0}[o.Color]
 			if mine {
 				out.Mine = append(out.Mine, row)
-			} else if m.Absent(0, now) == 0 { // si acaba de cortarse, mejor no ofrecerla
+			} else if o.Code == "" && m.Absent(0, now) == 0 && o.Play.Allows(p) { // si acaba de cortarse, mejor no ofrecerla
 				out.Open = append(out.Open, row)
 			}
 		case mine:
-			me := m.Side(who)
-			row.Color, row.Rival, row.Guest = int(me), r.Players[me.Other()].Name, r.Players[me.Other()].Guest
+			me := m.Side(p.ID)
+			row.Color, row.Rival, row.Guest = int(me), who[me.Other()].Name, who[me.Other()].Guest
 			row.Turn, row.Here = m.Game().WhiteToMove() == (me == match.White), m.Absent(me.Other(), now) == 0
 			out.Mine = append(out.Mine, row)
+		case o.Code != "": // privada: no es asunto de nadie más
+		default:
+			row.Names, row.See = []string{who[0].Name, who[1].Name}, visible(m, p)
+			if row.Hold {
+				out.Held = append(out.Held, row)
+			} else {
+				out.Live = append(out.Live, row)
+			}
 		}
 		t.mu.Unlock()
 	}
 	old := func(a, b Row) int { return cmp.Or(a.at.Compare(b.at), strings.Compare(a.ID, b.ID)) }
-	slices.SortFunc(out.Mine, func(a, b Row) int { return old(b, a) })
+	recent := func(a, b Row) int { return old(b, a) }
+	slices.SortFunc(out.Mine, recent)
 	slices.SortFunc(out.Open, old) // quien más lleva esperando, primero
+	slices.SortFunc(out.Live, recent)
+	slices.SortFunc(out.Held, recent)
 	return out
 }
 
