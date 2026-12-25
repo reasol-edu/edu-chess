@@ -1,0 +1,180 @@
+name: Programa
+
+# Prueba el servidor en Linux, Windows y macOS, prepara los paquetes de descargar, descomprimir y abrir, y los arranca en cada sistema.
+# Con una etiqueta v* los publica en la release y sube la imagen de Docker.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: La etiqueta es la versión del registro de cambios
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Linux'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          V=$(grep -m1 -E '^## \[[0-9]' CHANGELOG.md | sed -E 's/^## \[([^]]+)\].*/\1/')
+          [ "v$V" = "$REF_NAME" ] || { echo "::error::CHANGELOG.md dice $V y la etiqueta es $REF_NAME"; exit 1; }
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Formato y avisos
+        if: runner.os == 'Linux'
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+          go vet ./...
+
+      - name: Pruebas
+        run: go test ${{ runner.os == 'Linux' && '-race' || '' }} -short ./...
+
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Partidas con navegadores de verdad
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "1"
+          CHROME: /usr/bin/google-chrome
+        run: |
+          npm install -g puppeteer
+          mkdir capturas
+          node test/e2e.js capturas
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: capturas
+          path: capturas
+
+  package:
+    needs: test
+    runs-on: macos-latest # el paquete de macOS sirve para los dos procesadores, y solo se puede unir en un Mac
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Preparar los paquetes
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          case "$REF" in refs/tags/v*) V=${REF_NAME#v} ;; *) V=pruebas ;; esac
+          scripts/package.sh "$V" windows linux macos
+          cd dist && shasum -a 256 edu-chess-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: edu-chess
+          path: dist/*
+
+  # Descargar, descomprimir y listo: lo mismo que hará quien lo use
+  try:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, file: "*-windows.zip" }
+          - { os: macos-latest, file: "*-macos.zip" }
+          - { os: ubuntu-latest, file: "*-linux-amd64.tar.gz" }
+          - { os: ubuntu-24.04-arm, file: "*-linux-arm64.tar.gz" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: edu-chess
+      - name: Descomprimir y arrancar
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          case "$FILE" in *.zip) unzip -q $FILE ;; *) tar xzf $FILE ;; esac
+          cd edu-chess-*/ && ls -l
+          ./edu-chess -addr localhost:8099 -data "$RUNNER_TEMP/datos" > salida.txt 2>&1 &
+          for i in $(seq 30); do curl -fs http://localhost:8099/api/v1/me && break; sleep 1; done
+          cat salida.txt
+          curl -fs http://localhost:8099/ | grep -q edu-chess
+          grep -q "Código: " salida.txt
+
+  release:
+    needs: [try, e2e]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: edu-chess
+      - name: Publicar los paquetes
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            edu-chess-*
+            SHA256SUMS
+          generate_release_notes: true
+
+  docker:
+    needs: [test, e2e]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Versión
+        id: v
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: echo "v=${REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          platforms: linux/amd64,linux/arm64
+          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          build-args: VERSION=${{ steps.v.outputs.v }}
+          tags: |
+            ghcr.io/reasol-edu/edu-chess:latest
+            ghcr.io/reasol-edu/edu-chess:${{ steps.v.outputs.v }}
