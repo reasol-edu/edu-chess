@@ -3,6 +3,14 @@
 *.db-*
 *.pem
 .DS_Store
+/edu-chess
 docs/manual-site/
+# Capturas de la prueba que el manual no usa
+docs/manual/img/apaisado.png
+docs/manual/img/esperando.png
+docs/manual/img/fallo.png
+docs/manual/img/mirando.png
+docs/manual/img/tablas.png
+docs/manual/img/vacio.png
 docs/manual/_build.html
 docs/manual/*.pdf

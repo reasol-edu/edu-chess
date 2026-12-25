@@ -101,6 +101,7 @@ async function move(p, u) {
 // Del inicio solo interesa la parte con contenido
 const shot = async (p, name) => {
   if (!OUT) return;
+  if (name !== 'fallo') await p.evaluate(() => document.querySelectorAll('.err').forEach(e => e.textContent = ''));   // los errores provocados no van al manual
   const h = await p.evaluate(() => document.getElementById('lobby').hidden || !document.getElementById('new').hidden ? 0 : Math.ceil(document.getElementById('lobby').getBoundingClientRect().bottom));
   const v = p.viewport();
   await p.screenshot({ path: path.join(OUT, name + '.png'), ...(h ? { clip: { x: Math.max(0, (v.width - 700) / 2), y: 0, width: Math.min(700, v.width), height: Math.min(h, v.height) } } : {}) });
