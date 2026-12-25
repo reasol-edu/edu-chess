@@ -9,6 +9,10 @@ Primera versión.
 
 ### Añadido
 
-- Partidas entre dos personas desde el navegador, en ordenador y en móvil, con reloj opcional, deshacer con permiso y repaso de jugadas.
-- El servidor es un solo programa para Windows, Linux y macOS. Las partidas se guardan y sobreviven a cerrarlo.
-- Los cortes de conexión paran el reloj.
+- Partidas entre dos personas desde el navegador, en ordenador y en móvil: reloj opcional, deshacer y tablas de acuerdo con el rival, revancha y repaso de jugadas.
+- Lista de partidas que buscan rival, en curso y suspendidas. Partidas con código para jugar con alguien concreto, y mirar las de otros si lo permiten.
+- Los cortes de conexión paran el reloj, y la partida se puede seguir otro día. Reglas para las ausencias largas, que se pueden cambiar.
+- Invitados y usuarios con contraseña, con historial y descarga en PGN.
+- Administración: usuarios, alta de una clase entera, invitados, partidas, ajustes y copias de seguridad.
+- Un solo programa para Windows, Linux y macOS, con HTTPS automático, y también como imagen de Docker.
+- Manual en web y en PDF.

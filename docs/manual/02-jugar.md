@@ -16,18 +16,21 @@ Si un peón llega al final del tablero, se te pregunta en qué lo conviertes.
 | Botón | Qué hace |
 |---|---|
 | **Deshacer** | Le pide permiso a tu rival para retirar tu última jugada |
+| **Tablas** | Le propone a tu rival acabar en empate |
 | **Rendirse** | Termina la partida y gana tu rival. Hay que pulsarlo dos veces |
 | **Salir** | Vuelve al inicio sin acabar la partida. La encontrarás en *Mis partidas* |
 | Las flechas | Repasan las jugadas. **Volver a la partida** te devuelve al presente |
-| ⇅ | Gira el tablero |
+| El último, con dos flechas verticales | Gira el tablero |
 
 También puedes tocar una jugada de la lista para verla. Con teclado valen las flechas, *Inicio*, *Fin* y la **F** para girar.
 
-## Deshacer
+## Pedir algo a tu rival
 
-Tu rival ve la petición y decide. Si dice que no, puedes volver a pedirlo después de la siguiente jugada.
+Para deshacer o para acordar tablas hacen falta dos. A tu rival le sale la petición y decide.
 
 ![Tu rival quiere deshacer](img/deshacer.png)
+
+Si dice que no, puedes volver a pedirlo después de la siguiente jugada. Una oferta de tablas caduca en cuanto alguien mueve.
 
 ## El reloj
 
@@ -37,6 +40,8 @@ Empieza a contar con la **primera jugada**, y solo corre el de quien tiene que m
 
 - **Jaque mate**, **rendición** o **tiempo agotado**: gana una persona.
 - **Tablas**, si nadie puede ganar: el rey está ahogado, faltan piezas para dar mate, la misma posición se repite tres veces o pasan
-  50 jugadas sin capturas ni movimientos de peón.
+  50 jugadas sin capturas ni movimientos de peón. También si las acordáis.
 
 ![Final de la partida](img/final.png)
+
+Con **Revancha** jugáis otra con los colores cambiados. Empieza cuando la habéis pedido los dos.
