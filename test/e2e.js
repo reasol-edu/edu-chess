@@ -23,6 +23,7 @@ async function person(name, vp) {
   await p.goto(URL);
   await p.waitForSelector('#gate:not([hidden])');
   await p.type('#name', name);
+  if (vp === PHONE) await shot(p, 'nombre');
   await p.click('#enter');
   await p.waitForSelector('#lobby:not([hidden])');
   return p;
@@ -42,7 +43,13 @@ async function move(p, u) {
   if (u[4]) { await p.waitForSelector('#promo:not([hidden])'); await p.click(`#promo button[aria-label="${{ q: 'Dama', n: 'Caballo' }[u[4]]}"]`); }
   await p.waitForFunction(u => S.m && S.m.startsWith(u + ' ') && !pend, { timeout: 5000 }, u).catch(async () => { await shot(p, 'fallo'); throw new Error('no entra ' + u + ': ' + await p.evaluate(() => JSON.stringify({ S, sel, pend, view, promo: !document.getElementById('promo').hidden }))); });
 }
-const shot = (p, name) => OUT && p.screenshot({ path: path.join(OUT, name + '.png') });
+// Del inicio solo interesa la parte con contenido
+const shot = async (p, name) => {
+  if (!OUT) return;
+  const h = await p.evaluate(() => document.getElementById('lobby').hidden || !document.getElementById('new').hidden ? 0 : Math.ceil(document.getElementById('lobby').getBoundingClientRect().bottom));
+  const v = p.viewport();
+  await p.screenshot({ path: path.join(OUT, name + '.png'), ...(h ? { clip: { x: Math.max(0, (v.width - 700) / 2), y: 0, width: Math.min(700, v.width), height: Math.min(h, v.height) } } : {}) });
+};
 const fits = p => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
 async function create(p, color, min) {
