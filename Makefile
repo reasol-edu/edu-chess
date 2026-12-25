@@ -20,6 +20,10 @@ load:
 e2e:
 	node test/e2e.js
 
+## Los paquetes que se descargan, en dist/
+dist:
+	scripts/package.sh $(VERSION)
+
 ## Genera el manual completo: PDF y web.
 docs: docs-pdf docs-web
 

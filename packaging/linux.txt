@@ -1,0 +1,14 @@
+edu-chess @VERSION@
+
+1. Abre una terminal en esta carpeta y escribe:  ./edu-chess
+2. Se abre el navegador con el asistente. Crea la cuenta que lo administrará.
+   En un servidor sin escritorio, entra desde otro ordenador y escribe el código que enseña la terminal.
+3. Los demás entran desde su navegador con las direcciones que enseña la terminal.
+
+Para cerrarlo, pulsa Ctrl-C: las partidas a medias se conservan.
+
+Tus datos no están en esta carpeta, sino en ~/.config/edu-chess. Para actualizar, cierra el programa y cambia el
+archivo edu-chess por el nuevo.
+
+Para que arranque solo con el ordenador, mira edu-chess.service y el manual:
+https://reasol-edu.github.io/edu-chess/

@@ -1,0 +1,14 @@
+edu-chess @VERSION@
+
+1. Haz doble clic en edu-chess.exe.
+   Si Windows avisa de que «protegió su PC», pulsa «Más información» y «Ejecutar de todas formas»: el programa no
+   lleva una firma de pago. Si pregunta por el cortafuegos, permite las redes privadas.
+2. Se abre el navegador con el asistente. Crea la cuenta que lo administrará.
+3. Los demás entran desde su navegador con las direcciones que enseña la ventana del programa.
+
+Deja la ventana abierta mientras se juega. Para cerrarlo, ciérrala: las partidas a medias se conservan.
+
+Tus datos no están en esta carpeta, sino en %AppData%\edu-chess. Para actualizar, cierra el programa y cambia
+edu-chess.exe por el nuevo.
+
+Manual: https://reasol-edu.github.io/edu-chess/

@@ -1,0 +1,15 @@
+edu-chess @VERSION@
+
+1. Haz doble clic en edu-chess. Se abre en la aplicación Terminal.
+   La primera vez, macOS dirá que no puede comprobar quién lo ha hecho, porque no lleva una firma de pago. Cierra el
+   aviso, ve a Ajustes del Sistema > Privacidad y seguridad, baja hasta el mensaje sobre edu-chess y pulsa
+   «Abrir igualmente».
+2. Se abre el navegador con el asistente. Crea la cuenta que lo administrará.
+3. Los demás entran desde su navegador con las direcciones que enseña la ventana del programa.
+
+Deja la ventana abierta mientras se juega. Para cerrarlo, pulsa Control-C: las partidas a medias se conservan.
+
+Tus datos no están en esta carpeta, sino en ~/Library/Application Support/edu-chess. Para actualizar, cierra el
+programa y cambia el archivo edu-chess por el nuevo.
+
+Manual: https://reasol-edu.github.io/edu-chess/
