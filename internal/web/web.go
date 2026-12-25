@@ -4,12 +4,14 @@
 //	POST   /api/v1/guest              {"name":"Ana"}: entrar como invitado; deja una cookie
 //	DELETE /api/v1/session            salir
 //	GET    /api/v1/lobby/events       la lista, en directo (SSE)
-//	POST   /api/v1/games              {"color":0|1|2,"minutes":10}: crear -> {"id":"…"}
+//	POST   /api/v1/games              crear -> {"id":"…"}. {"color":0 azar|1 blancas|2 negras,"minutes":10,"watch":0 nadie|1 usuarios|2 todos,
+//	                                  "users":false,"private":false}
+//	GET    /api/v1/codes/{code}       qué partida privada espera con ese código -> {"id":"…"}
 //	POST   /api/v1/games/{id}/join    entrar
 //	DELETE /api/v1/games/{id}         retirar la que aún busca rival
 //	GET    /api/v1/games/{id}/events  la partida, en directo (SSE)
 //	GET    /api/v1/games/{id}/moves   la lista de jugadas
-//	POST   /api/v1/games/{id}/cmd     {"do":"move","v":3,"m":"e2e4"} (o resign, undo, yes, no) -> {"r":"ok"}
+//	POST   /api/v1/games/{id}/cmd     {"do":"move","v":3,"m":"e2e4"} (o resign, undo, yes, no, draw, drawyes, drawno, claim, void, again) -> {"r":"ok"}
 //	POST   /api/v1/games/{id}/ping    {"hidden":false}: sigo aquí
 package web
 
@@ -52,6 +54,7 @@ type Server struct {
 	files  map[string]file
 	enter  *limiter
 	orders *limiter
+	codes  *limiter
 	live   counter
 	ctx    context.Context
 }
@@ -63,7 +66,7 @@ type file struct {
 
 // New prepara el servidor. Al cancelarse ctx, se cierran las conexiones en directo.
 func New(ctx context.Context, l *lobby.Lobby, st *store.Store, page fs.FS) (*Server, error) {
-	s := &Server{l: l, st: st, ctx: ctx, files: map[string]file{}, enter: newLimiter(60, 2*time.Second), orders: newLimiter(60, 100*time.Millisecond),
+	s := &Server{l: l, st: st, ctx: ctx, files: map[string]file{}, enter: newLimiter(60, 2*time.Second), orders: newLimiter(60, 100*time.Millisecond), codes: newLimiter(40, 2*time.Second),
 		live: counter{n: map[string]int{}}}
 	all := sha256.New()
 	err := fs.WalkDir(page, ".", func(p string, d fs.DirEntry, err error) error {
@@ -101,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	x.HandleFunc("DELETE /api/v1/session", s.leave)
 	x.HandleFunc("GET /api/v1/lobby/events", s.who(s.lobbyEvents))
 	x.HandleFunc("POST /api/v1/games", s.who(s.create))
+	x.HandleFunc("GET /api/v1/codes/{code}", s.who(s.code))
 	x.HandleFunc("POST /api/v1/games/{id}/join", s.who(s.join))
 	x.HandleFunc("DELETE /api/v1/games/{id}", s.who(s.withdraw))
 	x.HandleFunc("GET /api/v1/games/{id}/events", s.who(s.gameEvents))
@@ -189,7 +193,7 @@ func (s *Server) lobbyError(w http.ResponseWriter, err error) {
 		code int
 		why  string
 	}{lobby.ErrNotFound: {404, "not_found"}, lobby.ErrTaken: {409, "taken"}, lobby.ErrOwn: {409, "own"}, lobby.ErrBusy: {409, "busy"}, lobby.ErrOptions: {400, "bad_request"},
-		lobby.ErrFull: {503, "full"}} {
+		lobby.ErrFull: {503, "full"}, lobby.ErrMany: {409, "many"}, lobby.ErrUsers: {403, "users"}} {
 		if errors.Is(err, e) {
 			fail(w, a.code, a.why)
 			return
@@ -349,11 +353,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, who string, news
 func (s *Server) lobbyEvents(w http.ResponseWriter, r *http.Request, p match.Player) {
 	c, stop := s.l.Watch()
 	defer stop()
-	s.stream(w, r, p.ID, c, func() any { return s.l.For(p.ID) })
+	s.stream(w, r, p.ID, c, func() any { return s.l.For(p) })
 }
 
 func (s *Server) gameEvents(w http.ResponseWriter, r *http.Request, p match.Player) {
-	seat, err := s.l.Sit(r.PathValue("id"), p.ID)
+	seat, err := s.l.Sit(r.PathValue("id"), p)
 	if err != nil {
 		s.lobbyError(w, err)
 		return
@@ -374,11 +378,18 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, p match.Player) 
 	var q struct {
 		Color   match.Color
 		Minutes int
+		Watch   match.Who
+		Users   bool // solo pueden entrar usuarios
+		Private bool // no sale en la lista: se entra con un código
 	}
 	if !read(w, r, &q) {
 		return
 	}
-	id, err := s.l.Create(p, q.Color, q.Minutes)
+	o := match.Options{Color: q.Color, Minutes: q.Minutes, Watch: q.Watch, Play: match.Everyone}
+	if q.Users {
+		o.Play = match.Users
+	}
+	id, err := s.l.Create(p, o, q.Private)
 	if errors.Is(err, lobby.ErrBusy) {
 		send(w, 409, map[string]string{"error": "busy", "id": id})
 		return
@@ -398,6 +409,20 @@ func (s *Server) done(w http.ResponseWriter, err error) {
 	send(w, 200, map[string]string{"r": "ok"})
 }
 
+func (s *Server) code(w http.ResponseWriter, r *http.Request, p match.Player) {
+	if !s.codes.allow(address(r), time.Now()) {
+		w.Header().Set("Retry-After", "10")
+		fail(w, 429, "slow_down")
+		return
+	}
+	id, err := s.l.ByCode(r.PathValue("code"))
+	if err != nil {
+		s.lobbyError(w, err)
+		return
+	}
+	send(w, 200, map[string]string{"id": id})
+}
+
 func (s *Server) join(w http.ResponseWriter, r *http.Request, p match.Player) {
 	s.done(w, s.l.Join(p, r.PathValue("id")))
 }
@@ -407,7 +432,7 @@ func (s *Server) withdraw(w http.ResponseWriter, r *http.Request, p match.Player
 }
 
 func (s *Server) moves(w http.ResponseWriter, r *http.Request, p match.Player) {
-	m, err := s.l.Moves(r.PathValue("id"), p.ID)
+	m, err := s.l.Moves(r.PathValue("id"), p)
 	if err != nil {
 		s.lobbyError(w, err)
 		return
@@ -420,7 +445,7 @@ func (s *Server) cmd(w http.ResponseWriter, r *http.Request, p match.Player) {
 	if !read(w, r, &o) {
 		return
 	}
-	a, err := s.l.Do(r.PathValue("id"), p.ID, o)
+	a, err := s.l.Do(r.PathValue("id"), p, o)
 	if err != nil {
 		s.lobbyError(w, err)
 		return
@@ -433,5 +458,5 @@ func (s *Server) ping(w http.ResponseWriter, r *http.Request, p match.Player) {
 	if !read(w, r, &q) {
 		return
 	}
-	s.done(w, s.l.Heard(r.PathValue("id"), p.ID, q.Hidden))
+	s.done(w, s.l.Heard(r.PathValue("id"), p, q.Hidden))
 }

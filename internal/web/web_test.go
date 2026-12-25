@@ -162,6 +162,30 @@ func TestWholeGame(t *testing.T) {
 	if d := luis.want(200, "GET", "games/"+id+"/moves", ""); !strings.HasSuffix(d["m"].(string), ",h5f7 Dxf7#") {
 		t.Fatal(d)
 	}
+	// Revancha
+	for _, p := range []*person{ana, luis} {
+		p.want(200, "POST", "games/"+id+"/cmd", `{"do":"again"}`)
+	}
+	next := b(func(v match.View) bool { return v.Next != "" }).Next
+	luis.want(200, "POST", "games/"+next+"/cmd", `{"do":"move","v":1,"m":"e2e4"}`)
+	luis.want(200, "POST", "games/"+next+"/cmd", `{"do":"resign"}`)
+	// Privada, con código
+	id2 := eva.want(201, "POST", "games", `{"color":1,"minutes":0,"private":true,"watch":2}`)["id"].(string)
+	e, stopE := events[match.View](eva, "games/"+id2+"/events")
+	defer stopE()
+	code := e(func(v match.View) bool { return true }).Code
+	luis.want(404, "GET", "codes/zzzzzz", "")
+	if d := luis.want(200, "GET", "codes/"+code, ""); d["id"] != id2 {
+		t.Fatal(d)
+	}
+	luis.want(200, "POST", "games/"+id2+"/join", "")
+	// Con «todos», cualquiera mira, pero no toca
+	m, stopM := events[match.View](ana, "games/"+id2+"/events")
+	defer stopM()
+	if v := m(func(match.View) bool { return true }); v.Me != match.Nobody || v.Code != "" {
+		t.Fatalf("%+v", v)
+	}
+	ana.want(404, "POST", "games/"+id2+"/cmd", `{"do":"resign"}`)
 	// Nadie más puede verla ni tocarla
 	for _, x := range [][2]string{{"GET", "events"}, {"GET", "moves"}, {"POST", "cmd"}, {"POST", "ping"}} {
 		eva.want(404, x[0], "games/"+id+"/"+x[1], "{}")
