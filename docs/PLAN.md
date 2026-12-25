@@ -3,7 +3,7 @@
 Servidor para jugar al ajedrez por Internet entre dos personas, desde un navegador o desde las pantallas de
 [esp32-chess](https://github.com/reasol-edu/esp32-chess).
 
-Estado: **fase 0 terminada** ([resultados](FASE0.md)); la siguiente es la 1.
+Estado: **fases 0 ([resultados](FASE0.md)) y 1 terminadas**; la siguiente es la 2.
 Lo marcado con ➕ no estaba en la petición y sigue sin confirmar expresamente.
 
 ## 1. Qué es
@@ -102,7 +102,7 @@ buscando rival ──se une alguien──► en curso ──mate, tablas, rendic
 
 | Situación | Qué pasa |
 |---|---|
-| Alguien deja de dar señales | a los 6 s se para el reloj y se le devuelve ese tiempo, como ahora en la red local; el otro ve «Se ha cortado…» |
+| Alguien deja de dar señales | a los 6 s (70 s con la pestaña oculta, porque el navegador apenas le deja) se para el reloj y se le devuelve ese tiempo, como ahora en la red local; el otro ve «Se ha cortado…» |
 | Vuelve antes de 60 s | sigue la partida sin más |
 | Pasan 60 s | **suspendida**: el otro puede irse al lobby y empezar otra |
 | Vuelve uno solo | espera en el tablero; al otro le sale el aviso «Ana te espera» si está en el lobby |
