@@ -3,7 +3,7 @@
 Servidor para jugar al ajedrez por Internet entre dos personas, desde un navegador o desde las pantallas de
 [esp32-chess](https://github.com/reasol-edu/esp32-chess).
 
-Estado: **propuesta, sin código todavía**. Fecha: 24-12-2026.
+Estado: **fase 0 terminada** ([resultados](FASE0.md)); la siguiente es la 1.
 Lo marcado con ➕ no estaba en la petición y sigue sin confirmar expresamente.
 
 ## 1. Qué es
@@ -34,7 +34,7 @@ Con Go:
 - **Base de datos:** SQLite en un archivo, con un controlador sin C para poder compilar todos los sistemas desde uno.
 - **Web:** HTML, CSS y JavaScript sin framework ni paso de compilación, incrustados en el programa. El tablero y las piezas parten de
   la página actual de esp32-chess.
-- **Reglas:** biblioteca de ajedrez existente si supera la validación (perft y comparación con el motor de la pantalla); si no, propias.
+- **Reglas:** la biblioteca `corentings/chess`, ya validada con posiciones de referencia.
 - **Licencia:** GPL v3, porque se reutilizan la página y las piezas.
 - **Sistemas:** Windows x64, Linux x64 y ARM64 (Raspberry Pi), macOS Intel y Apple Silicon; además, imagen Docker.
 
@@ -236,8 +236,8 @@ Cada fase acaba en algo que se puede usar, con sus pruebas, un commit por cambio
 | **4. Publicable** | HTTPS automático, modo proxy, copias, paquetes, Docker, manual | el paquete arranca en los tres sistemas desde cero → **edu-chess 0.1.0** |
 | **5. Pantallas** | vincular, lobby y juego en el firmware | partida pantalla–navegador y pantalla–pantalla por Internet → **esp32-chess 0.5.0** |
 
-La fase 0 va primero porque es lo único que podría obligar a cambiar el diseño: si la placa no llevara bien dos conexiones cifradas,
-se pasaría a WebSocket, con una sola.
+La fase 0 iba primero porque era lo único que podía obligar a cambiar el diseño. La placa lleva bien las dos conexiones cifradas, así que
+se mantiene.
 
 **Pruebas:** reglas con posiciones de referencia; partida y relojes con hora simulada; cortes, repeticiones y dos personas uniéndose a
 la vez; páginas con navegador real en tamaño de móvil y de ordenador; carga con 200 partidas simultáneas. En GitHub, en los tres sistemas.
@@ -246,7 +246,7 @@ la vez; páginas con navegador real en tamaño de móvil y de ordenador; carga c
 
 | Riesgo | Qué se hace |
 |---|---|
-| Memoria de la placa con HTTPS y la interfaz a la vez | medirlo en la fase 0 |
+| Memoria de la placa con HTTPS y la interfaz a la vez | medido: hay que llevar el cifrado a la PSRAM ([fase 0](FASE0.md)) |
 | Windows y macOS avisan de «programa desconocido» porque no va firmado | explicarlo en el manual; firmarlo cuesta dinero y se puede decidir después |
 | Certificado de una autoridad que la pantalla no conoce | incluir las habituales y dar un mensaje claro |
 | Redes de centros que cortan conexiones largas | latidos y reconexión; probarlo en un centro real |
