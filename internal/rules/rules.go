@@ -47,13 +47,23 @@ func (g *Game) Last() string {
 	return g.moves[len(g.moves)-1].String()
 }
 
+func (g *Game) san(i int) string { return chess.AlgebraicNotation{}.Encode(g.pos[i], &g.moves[i]) }
+
 // LastSAN devuelve la última jugada en notación algebraica inglesa.
 func (g *Game) LastSAN() string {
-	n := len(g.moves)
-	if n == 0 {
+	if len(g.moves) == 0 {
 		return ""
 	}
-	return chess.AlgebraicNotation{}.Encode(g.pos[n-1], &g.moves[n-1])
+	return g.san(len(g.moves) - 1)
+}
+
+// SANs devuelve todas las jugadas en notación algebraica inglesa.
+func (g *Game) SANs() []string {
+	out := make([]string, len(g.moves))
+	for i := range out {
+		out[i] = g.san(i)
+	}
+	return out
 }
 
 // Legal devuelve las jugadas legales en notación larga; ninguna si la partida ha acabado.
