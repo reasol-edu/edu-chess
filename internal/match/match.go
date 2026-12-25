@@ -97,6 +97,7 @@ const (
 	ByAbsence    = "absence"
 	Cancelled    = "cancelled" // sin resultado
 	Abandoned    = "abandoned" // no ha vuelto nadie; sin resultado
+	Closed       = "closed"    // la ha cerrado el administrador; sin resultado
 )
 
 type Reply string
@@ -456,6 +457,24 @@ func (m *Match) finish(winner Side, why string, now time.Time) {
 	m.stop(now)
 	m.r.Phase, m.r.Winner, m.r.Reason, m.r.Ended = Over, winner, why, now
 	m.forget()
+}
+
+// Close la cierra sin resultado. false si no se estaba jugando.
+func (m *Match) Close(now time.Time) bool {
+	if m.r.Phase != Playing {
+		return false
+	}
+	m.finish(Nobody, Closed, now)
+	return true
+}
+
+// Forget quita a alguien de la partida, dejando otro nombre en su sitio.
+func (m *Match) Forget(id, name string) {
+	for _, p := range []*Player{&m.r.Creator, &m.r.Players[0], &m.r.Players[1]} {
+		if p.ID == id && id != "" {
+			*p = Player{Name: name}
+		}
+	}
 }
 
 // ── Órdenes ──────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/reasol-edu/edu-chess/internal/auth"
 	"github.com/reasol-edu/edu-chess/internal/match"
 	"github.com/reasol-edu/edu-chess/internal/store"
 )
@@ -24,6 +25,7 @@ var (
 	ErrFull     = errors.New("hay demasiadas partidas")
 	ErrMany     = errors.New("tienes demasiadas partidas suspendidas")
 	ErrUsers    = errors.New("solo pueden entrar usuarios")
+	errSave     = errors.New("no se ha podido guardar")
 )
 
 const (
@@ -183,19 +185,6 @@ func (t *table) save(l *Lobby, before match.Record, now time.Time) bool {
 
 // ── Crear y entrar ───────────────────────────────────────────────────────
 
-// newID: letras y cifras al azar, sin las que se confunden.
-func newID(n int) string {
-	const abc = "abcdefghjkmnpqrstuvwxyz23456789"
-	b := make([]byte, 0, n)
-	for r := make([]byte, 1); len(b) < cap(b); {
-		rand.Read(r)
-		if int(r[0]) < 256/len(abc)*len(abc) {
-			b = append(b, abc[int(r[0])%len(abc)])
-		}
-	}
-	return string(b)
-}
-
 func coin() bool { b := make([]byte, 1); rand.Read(b); return b[0]&1 == 1 }
 
 // SetCuts cambia las reglas de los cortes de las partidas que se creen desde ahora.
@@ -244,7 +233,7 @@ func (l *Lobby) Create(p match.Player, o match.Options, private bool) (string, e
 	if g, err := l.free(p.ID, now); err != nil {
 		return g, err
 	}
-	m := match.New(newID(10), p, o, now)
+	m := match.New(auth.Code(10), p, o, now)
 	// Cuenta como presente mientras abre la partida
 	m.Connect(p.ID, now)
 	m.Disconnect(p.ID, now)
@@ -259,7 +248,7 @@ func (l *Lobby) Create(p match.Player, o match.Options, private bool) (string, e
 // newCode: seis letras y cifras que no use otra partida que busque rival. Con l.mu cogido.
 func (l *Lobby) newCode() string {
 	for {
-		if c := newID(6); l.coded(c) == nil {
+		if c := auth.Code(6); l.coded(c) == nil {
 			return c
 		}
 	}
@@ -348,7 +337,7 @@ func (l *Lobby) rematch(t *table) error {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	n := t.m.Rematch(newID(10), now)
+	n := t.m.Rematch(auth.Code(10), now)
 	if err := l.st.SaveGame(n.Record()); err != nil {
 		t.m.NoRematch()
 		return err
@@ -517,7 +506,7 @@ func (l *Lobby) Do(id string, p match.Player, o match.Order) (match.Reply, error
 	r, save := t.m.Do(p.ID, o, now)
 	if save && !t.save(l, before, now) {
 		t.mu.Unlock()
-		return "", errors.New("no se ha podido guardar")
+		return "", errSave
 	}
 	if save || r == match.OK {
 		wake(t.subs)
