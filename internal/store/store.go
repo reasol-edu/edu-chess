@@ -61,9 +61,46 @@ ALTER TABLE games ADD COLUMN gone_w    INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE games ADD COLUMN gone_b    INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE games ADD COLUMN lost_w    INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE games ADD COLUMN lost_b    INTEGER NOT NULL DEFAULT 0;
+`, `
+-- AUTOINCREMENT: que nadie herede el número, ni las partidas, de alguien borrado
+CREATE TABLE guests2 (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	name    TEXT NOT NULL,
+	token   BLOB NOT NULL UNIQUE,
+	created INTEGER NOT NULL,
+	seen    INTEGER NOT NULL
+) STRICT;
+INSERT INTO guests2 SELECT * FROM guests;
+DROP TABLE guests;
+ALTER TABLE guests2 RENAME TO guests;
+CREATE TABLE users (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	login   TEXT NOT NULL UNIQUE COLLATE NOCASE,
+	name    TEXT NOT NULL,
+	pass    TEXT NOT NULL,
+	admin   INTEGER NOT NULL,
+	blocked INTEGER NOT NULL,
+	change  INTEGER NOT NULL,       -- tiene que cambiar la contraseña
+	created INTEGER NOT NULL,
+	seen    INTEGER NOT NULL
+) STRICT;
+CREATE TABLE sessions (
+	token   BLOB NOT NULL UNIQUE,   -- resumen SHA-256
+	user    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+	device  TEXT NOT NULL,          -- nombre de la pantalla; vacío, un navegador
+	created INTEGER NOT NULL,
+	seen    INTEGER NOT NULL
+) STRICT;
+CREATE INDEX sessions_user ON sessions (user);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+CREATE INDEX games_white ON games (white, ended);
+CREATE INDEX games_black ON games (black, ended);
 `}
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db   *sql.DB
+	path string
+}
 
 // Open abre o crea la base de datos. Se niega si la ha usado un programa más nuevo.
 func Open(path string) (*Store, error) {
@@ -81,7 +118,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1) // SQLite solo admite una escritura a la vez, y aquí casi todo son escrituras cortas
-	s := &Store{db}
+	s := &Store{db, abs}
 	if err := s.migrate(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -98,6 +135,11 @@ func (s *Store) migrate() error {
 	}
 	if v > len(steps) {
 		return fmt.Errorf("la base de datos es de una versión más nueva del programa (%d; esta entiende hasta la %d)", v, len(steps))
+	}
+	if v > 0 && v < len(steps) { // antes de convertir nada, una copia
+		if err := s.Backup(fmt.Sprintf("%s.antes-de-v%d-%d", s.path, len(steps), time.Now().Unix())); err != nil {
+			return err
+		}
 	}
 	for ; v < len(steps); v++ {
 		err := s.tx(func(tx *sql.Tx) error {
