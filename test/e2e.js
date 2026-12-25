@@ -6,21 +6,76 @@ const pp = load('puppeteer'), ROOT = path.resolve(__dirname, '..'), OUT = proces
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'edu-chess-')), PORT = 8190, URL = `http://localhost:${PORT}/`, BIN = path.join(TMP, 'edu-chess' + (process.platform === 'win32' ? '.exe' : ''));
 const zz = ms => new Promise(r => setTimeout(r, ms));
 const DESK = { width: 1100, height: 720 }, PHONE = { width: 360, height: 640, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
-let srv, br, n = 0;
+let srv, br, n = 0, said = '';   // said: lo que enseña el programa en su ventana
 const ok = (c, t) => { if (!c) throw new Error('FALLO: ' + t); n++; console.log('  ok', t); };
 
 async function serve() {
-  srv = spawn(BIN, ['-addr', `localhost:${PORT}`, '-data', path.join(TMP, 'datos')], { stdio: ['ignore', 'ignore', 'inherit'] });
+  srv = spawn(BIN, ['-addr', `localhost:${PORT}`, '-data', path.join(TMP, 'datos')], { stdio: ['ignore', 'pipe', 'inherit'] });
+  srv.stdout.on('data', d => said += d);
   for (let i = 0; i < 60; i++) { try { if ((await fetch(URL)).ok) return; } catch {} await zz(100); }
   throw new Error('el servidor no arranca');
 }
 const bad = [];
-async function person(name, vp) {
+async function visit(name, vp) {
   const p = await (await br.createBrowserContext()).newPage();
   await p.setViewport(vp);
   p.on('pageerror', e => bad.push(name + ': ' + e.message));
   p.on('console', m => { if (m.type() === 'error' && !/ERR_|Failed to load|EventSource/.test(m.text())) bad.push(name + ': ' + m.text()); });
   await p.goto(URL);
+  return p;
+}
+const seen = (p, s) => p.waitForSelector(s + ':not([hidden])', { timeout: 6000 }).catch(async () => { await shot(p, 'fallo'); throw new Error('no aparece ' + s + '. ' + await p.evaluate(() => [...document.querySelectorAll('.err')].map(e => e.textContent).join('|'))); });
+async function fill(p, o) { for (const [k, v] of Object.entries(o)) { await p.$eval('#' + k, e => e.value = ''); await p.type('#' + k, v); } }
+const full = (p, name) => OUT && p.screenshot({ path: path.join(OUT, name + '.png'), fullPage: true });
+
+// Primer arranque, alta de una clase y primera entrada de un alumno
+async function accounts() {
+  const m = await visit('Marta', { width: 760, height: 720 });
+  await seen(m, '#setup');
+  await fill(m, { 's-code': 'nada', 's-login': 'marta', 's-name': 'Marta', 's-pass': 'contraseña1', 's-pass2': 'contraseña1' }); await m.click('#s-guests');
+  await m.click('#setup .go'); await until(m, '#setup .err', 'Ese código no es');
+  await fill(m, { 's-code': said.match(/Código: (\w+)/)[1] }); await shot(m, 'asistente');
+  await m.click('#setup .go'); await seen(m, '#lobby'); ok(await m.$eval('#toadmin', e => !e.hidden), 'el asistente crea la administradora');
+  await m.click('#toadmin'); await seen(m, '#admin'); await m.waitForSelector('#u-list li');
+  await m.click('#u-class'); await m.type('#k-text', 'Leo Ñúñez\nAna García\nana garcía\nnora; Nora; ballena-azul\n');
+  await until(m, '#k-count', '4 usuarios: leo\\.ñuñez, ana\\.garcia, ana\\.garcia2'); await shot(m, 'clase');
+  await m.click('#addclass .go'); await seen(m, '#k-done'); await shot(m, 'clase-hecha');
+  const pass = await m.$eval('#k-table .pass', e => e.textContent);
+  await m.click('#k-back'); await until(m, '#u-count', '5 usuarios'); await zz(100); await full(m, 'administrar');
+  await m.type('#u-find', 'nunez'); ok(await m.$$eval('#u-list li', l => l.length) === 0, 'la ñ no es una n');
+  await fill(m, { 'u-find': 'LEO' }); await m.click('#u-list button'); await seen(m, '#edituser'); await shot(m, 'usuario');
+  await m.click('#e-back'); await seen(m, '#admin'); await m.$eval('#u-find', e => e.value = '');
+  await m.select('#g-grace', '15'); await m.click('#g-form .go'); await until(m, '#net', 'Guardado');
+
+  const l = await visit('Leo', PHONE);
+  await seen(l, '#gate'); await l.click('#tologin'); await seen(l, '#login');
+  await fill(l, { 'l-login': 'Leo.Ñuñez', 'l-pass': 'no es' }); await l.click('#login .go'); await until(l, '#login .err', 'no son correctos');
+  await fill(l, { 'l-pass': pass }); await shot(l, 'usuario-entrar'); await l.click('#login .go'); await seen(l, '#change');
+  await fill(l, { 'c-old': pass, 'c-new': 'mi-clave-nueva', 'c-new2': 'mi-clave-nueva' }); await l.click('#change .go'); await seen(l, '#lobby');
+  ok(await l.$eval('#toadmin', e => e.hidden), 'un alumno entra, cambia la contraseña y no ve la administración');
+
+  // Una partida solo para usuarios, y el historial
+  await m.click('#admin .bar a'); await seen(m, '#lobby'); await create(m, 1, 0, { play: 'users' }); await joinFirst(l, 'Marta');
+  await move(m, 'f2f3'); await move(l, 'e7e5'); await move(m, 'g2g4'); await move(l, 'd8h4'); await until(m, '#status', 'mate! Gana Leo');
+  await l.click('#leave'); await seen(l, '#lobby'); await l.click('#links a'); await until(l, '#h-list', 'Ganaste contra Marta'); await shot(l, 'historial'); ok(await fits(l), 'el historial cabe en el móvil');
+  const pgn = await l.evaluate(async () => (await fetch(document.querySelector('#h-list a').href)).text());
+  ok(/\[Event "edu-chess"\][^]*2\. g4 Qh4# 0-1/.test(pgn), 'historial y PGN');
+  await l.click('#h-list button'); await until(l, '#status', 'mate! ¡Has ganado!');
+
+  // Vincular una pantalla
+  const d = await (await fetch(URL + 'api/v1/device', { method: 'POST', headers: { 'X-Edu-Chess': '1' } })).json();
+  await l.goto(URL + '#/vincular/' + d.code); await seen(l, '#account'); await l.type('#d-name', 'Salón'); await shot(l, 'vincular'); ok(await fits(l), 'la cuenta cabe en el móvil'); await l.click('#d-form .go'); await until(l, '#d-list', 'Salón');
+  ok(true, 'vincular una pantalla');
+
+  // Borrarlo lo echa en el acto
+  await m.goto(URL + '#/admin'); await m.reload(); await m.waitForSelector('#u-list li'); await m.type('#u-find', 'leo'); await m.click('#u-list button'); await seen(m, '#edituser');
+  await l.goto(URL + '#/'); await seen(l, '#lobby');
+  await m.click('#e-delete'); await m.click('#e-delete'); await seen(m, '#admin'); await seen(l, '#login'); ok(true, 'al borrar a alguien, se le cierra la página');
+  await Promise.all([m, l].map(p => p.browserContext().close()));
+}
+
+async function person(name, vp) {
+  const p = await visit(name, vp);
   await p.waitForSelector('#gate:not([hidden])');
   await p.type('#name', name);
   if (vp === PHONE) await shot(p, 'nombre');
@@ -29,7 +84,7 @@ async function person(name, vp) {
   return p;
 }
 const text = (p, s) => p.$eval(s, e => e.textContent);
-const until = (p, s, rx, t = 8000) => p.waitForFunction((s, r) => new RegExp(r).test(document.querySelector(s).textContent), { timeout: t }, s, rx).catch(async () => { throw new Error(`no llega «${rx}» a ${s}: «${await text(p, s)}»`); });
+const until = (p, s, rx, t = 8000) => p.waitForFunction((s, r) => new RegExp(r).test(document.querySelector(s).textContent), { timeout: t }, s, rx).catch(async () => { await shot(p, 'fallo'); throw new Error(`no llega «${rx}» a ${s}: «${await text(p, s)}» ` + await p.evaluate(() => [...document.querySelectorAll('.err,#net')].map(e => e.textContent).join('|'))); });
 async function touch(p, sq) {
   await p.evaluate(() => scrollTo(0, 0));
   const b = await (await p.$('#board')).boundingBox(), flip = await p.evaluate(() => down());
@@ -61,7 +116,7 @@ async function create(p, color, min, more = {}) {
 async function joinFirst(p, who) {
   await until(p, '#open', who);
   await zz(100); await shot(p, 'lobby');
-  await p.click('#open li button');
+  await p.locator('#open li button').click();
   await p.waitForSelector('#game:not([hidden])');
 }
 
@@ -69,6 +124,7 @@ async function joinFirst(p, who) {
   execSync(`go build -o "${BIN}" ./cmd/edu-chess`, { cwd: ROOT, stdio: 'inherit' });
   await serve();
   br = await pp.launch({ headless: true, executablePath: process.env.CHROME || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : undefined), args: process.env.CI ? ['--no-sandbox'] : [] });
+  await accounts();
   const [ana, luis] = await Promise.all([person('Ana', DESK), person('Luis', PHONE)]);
   await shot(ana, 'vacio');
 
@@ -143,4 +199,4 @@ async function joinFirst(p, who) {
   await until(ana, '#status', 'Luis se rinde. ¡Has ganado!');
   ok(!bad.length, 'sin errores en la consola ' + bad.join(' | '));
   console.log(n, 'comprobaciones');
-})().then(() => 0, e => { console.error(e.message, bad); return 1; }).then(async c => { if (br) await br.close(); if (srv) srv.kill(); await zz(300); fs.rmSync(TMP, { recursive: true, force: true }); process.exit(c); });
+})().then(() => 0, e => { console.error(e.message, bad, (e.stack.match(/e2e\.js:\d+/g) || []).join(' ')); return 1; }).then(async c => { if (br) await br.close(); if (srv) srv.kill(); await zz(300); fs.rmSync(TMP, { recursive: true, force: true }); process.exit(c); });
