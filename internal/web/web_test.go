@@ -225,6 +225,20 @@ func TestDoors(t *testing.T) {
 	ana.want(401, "POST", "games", `{"color":0,"minutes":0}`)
 }
 
+func TestShortList(t *testing.T) {
+	_, enter := start(t)
+	for range 4 {
+		enter("Ana").want(201, "POST", "games", `{"color":1,"minutes":0}`)
+	}
+	for path, want := range map[string]int{"lobby/events": 4, "lobby/events?max=3": 3, "lobby/events?max=-1": 4} {
+		see, stop := events[lobby.List](enter("Luis"), path)
+		if l := see(func(lobby.List) bool { return true }); len(l.Open) != want {
+			t.Error(path, len(l.Open))
+		}
+		stop()
+	}
+}
+
 func TestTooManyTabs(t *testing.T) {
 	_, enter := start(t)
 	ana := enter("Ana")

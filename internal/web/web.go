@@ -15,7 +15,7 @@
 //	GET    /api/v1/me/devices         mis pantallas; POST {"code","name"} vincula, DELETE …/{id} desvincula
 //	GET    /api/v1/games/{id}/pgn     descargar
 //	       /api/v1/admin/…            administración (admin.go)
-//	GET    /api/v1/lobby/events       la lista, en directo (SSE)
+//	GET    /api/v1/lobby/events       la lista, en directo (SSE). ?max=12: como mucho, 12 partidas de cada clase
 //	POST   /api/v1/games              crear -> {"id":"…"}. {"color":0 azar|1 blancas|2 negras,"minutes":10,"watch":0 nadie|1 usuarios|2 todos,
 //	                                  "users":false,"private":false}
 //	GET    /api/v1/codes/{code}       qué partida privada espera con ese código -> {"id":"…"}
@@ -41,6 +41,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -387,7 +388,16 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, who string, news
 func (s *Server) lobbyEvents(w http.ResponseWriter, r *http.Request, p match.Player) {
 	c, stop := s.l.Watch()
 	defer stop()
-	s.stream(w, r, p.ID, c, func() any { return s.l.For(p) })
+	limit, _ := strconv.Atoi(r.URL.Query().Get("max")) // las pantallas tienen poca memoria
+	s.stream(w, r, p.ID, c, func() any {
+		l := s.l.For(p)
+		if limit > 0 {
+			for _, x := range []*[]lobby.Row{&l.Mine, &l.Open, &l.Live, &l.Held} {
+				*x = (*x)[:min(len(*x), limit)]
+			}
+		}
+		return l
+	})
 }
 
 func (s *Server) gameEvents(w http.ResponseWriter, r *http.Request, p match.Player) {
