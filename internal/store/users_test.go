@@ -25,6 +25,12 @@ func TestUsers(t *testing.T) {
 		t.Fatal("alta a medias", all)
 	}
 	marta, leo := list[0], list[1]
+	if err := s.AddUsers([]User{{Login: "Íñigo"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := s.UserByLogin("ÍÑIGO"); err != nil || u.Login != "íñigo" || !errors.Is(s.AddUsers([]User{{Login: "íÑigo"}}, now), ErrLogin) {
+		t.Fatal("mayúsculas con tilde", u, err)
+	}
 	if u, err := s.UserByLogin("Leo"); err != nil || u.ID != leo.ID || !u.Change {
 		t.Fatal(u, err)
 	}

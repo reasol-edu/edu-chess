@@ -64,8 +64,11 @@ func (s *Store) Users() ([]User, error) {
 	return out, rows.Err()
 }
 
+// lower: los nombres de acceso se guardan en minúsculas, porque NOCASE no sabe que Ñ y ñ son la misma letra.
+func lower(login string) string { return strings.ToLower(login) }
+
 func (s *Store) UserByLogin(login string) (User, error) {
-	return scanUser(s.db.QueryRow("SELECT "+userColumns+" FROM users WHERE login = ?", login))
+	return scanUser(s.db.QueryRow("SELECT "+userColumns+" FROM users WHERE login = ?", lower(login)))
 }
 
 func (s *Store) User(id int64) (User, error) {
@@ -89,6 +92,7 @@ func (s *Store) AddUsers(list []User, now time.Time) error {
 	return s.tx(func(tx *sql.Tx) error {
 		for i := range list {
 			u := &list[i]
+			u.Login = lower(u.Login)
 			r, err := tx.Exec("INSERT INTO users (login, name, pass, admin, blocked, change, created, seen) VALUES (?,?,?,?,0,?,?,0)", u.Login, u.Name, u.Pass, u.Admin, u.Change, ms(now))
 			if err != nil {
 				if err = taken(err); err == ErrLogin {
@@ -107,7 +111,7 @@ func (s *Store) AddUsers(list []User, now time.Time) error {
 // UpdateUser cambia todo menos la contraseña.
 func (s *Store) UpdateUser(u User) error {
 	return s.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("UPDATE users SET login=?, name=?, admin=?, blocked=? WHERE id=?", u.Login, u.Name, u.Admin, u.Blocked, u.ID); err != nil {
+		if _, err := tx.Exec("UPDATE users SET login=?, name=?, admin=?, blocked=? WHERE id=?", lower(u.Login), u.Name, u.Admin, u.Blocked, u.ID); err != nil {
 			return taken(err)
 		}
 		if u.Blocked {
