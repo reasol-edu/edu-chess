@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -19,15 +20,20 @@ import (
 	"github.com/reasol-edu/edu-chess/internal/store"
 )
 
-type person struct {
+type browser struct {
 	t   *testing.T
 	c   *http.Client
 	url string
 }
 
-func start(t *testing.T) (*httptest.Server, func(name string) *person) {
+func start(t *testing.T) (*httptest.Server, func(name string) *browser) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Con administradora y admitiendo invitados; el primer arranque se prueba aparte (accounts_test.go)
+	if err := errors.Join(st.AddUsers([]store.User{{Login: "jefa", Name: "Marta", Pass: jefa, Admin: true}}, time.Now()),
+		st.SetSettings(store.Settings{Name: "Prueba", Guests: true, Cuts: match.DefaultCuts})); err != nil {
 		t.Fatal(err)
 	}
 	l, err := lobby.New(st, time.Now)
@@ -35,7 +41,7 @@ func start(t *testing.T) (*httptest.Server, func(name string) *person) {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
-	s, err := New(ctx, l, st, fstest.MapFS{"index.html": {Data: []byte("<p>hola</p>")}})
+	s, err := New(ctx, l, st, fstest.MapFS{"index.html": {Data: []byte("<p>hola</p>")}}, "1.2.3", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,9 +49,9 @@ func start(t *testing.T) (*httptest.Server, func(name string) *person) {
 	go l.Run(ctx.Done())
 	h := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { stop(); h.Close(); st.Close() })
-	return h, func(name string) *person {
+	return h, func(name string) *browser {
 		jar, _ := cookiejar.New(nil)
-		p := &person{t, &http.Client{Jar: jar}, h.URL}
+		p := &browser{t, &http.Client{Jar: jar}, h.URL}
 		if name != "" {
 			p.want(200, "POST", "guest", `{"name":"`+name+`"}`)
 		}
@@ -53,7 +59,7 @@ func start(t *testing.T) (*httptest.Server, func(name string) *person) {
 	}
 }
 
-func (p *person) call(method, path, body string, set ...string) (int, map[string]any) {
+func (p *browser) call(method, path, body string, set ...string) (int, map[string]any) {
 	r, _ := http.NewRequest(method, p.url+"/api/v1/"+path, strings.NewReader(body))
 	r.Header.Set(header, "1")
 	for i := 0; i+1 < len(set); i += 2 {
@@ -73,7 +79,7 @@ func (p *person) call(method, path, body string, set ...string) (int, map[string
 	return a.StatusCode, d
 }
 
-func (p *person) want(code int, method, path, body string, set ...string) map[string]any {
+func (p *browser) want(code int, method, path, body string, set ...string) map[string]any {
 	p.t.Helper()
 	c, d := p.call(method, path, body, set...)
 	if c != code {
@@ -83,7 +89,7 @@ func (p *person) want(code int, method, path, body string, set ...string) map[st
 }
 
 // events abre una conexión en directo; next espera a un mensaje que cumpla algo
-func events[T any](p *person, path string) (next func(func(T) bool) T, stop func()) {
+func events[T any](p *browser, path string) (next func(func(T) bool) T, stop func()) {
 	p.t.Helper()
 	a, err := p.c.Get(p.url + "/api/v1/" + path)
 	if err != nil || a.StatusCode != 200 {
@@ -163,7 +169,7 @@ func TestWholeGame(t *testing.T) {
 		t.Fatal(d)
 	}
 	// Revancha
-	for _, p := range []*person{ana, luis} {
+	for _, p := range []*browser{ana, luis} {
 		p.want(200, "POST", "games/"+id+"/cmd", `{"do":"again"}`)
 	}
 	next := b(func(v match.View) bool { return v.Next != "" }).Next

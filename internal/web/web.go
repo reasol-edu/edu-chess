@@ -1,8 +1,20 @@
 // Package web sirve la página y la API.
 //
-//	GET    /api/v1/me                 quién soy (404 si nadie) y versión de la página
-//	POST   /api/v1/guest              {"name":"Ana"}: entrar como invitado; deja una cookie
+// Se entra con una cookie (navegadores) o con «Authorization: Bearer clave» (pantallas). Todo lo que no sea GET necesita la cabecera
+// X-Edu-Chess: 1. Los errores son {"error":"motivo"}.
+//
+//	GET    /api/v1/me                 quién soy (sin «name» si nadie), si se admiten invitados y versión de la página
+//	POST   /api/v1/setup              primer arranque: {"code","login","name","password","guests"}
+//	POST   /api/v1/session            {"login","password"}: entrar; deja una cookie
 //	DELETE /api/v1/session            salir
+//	POST   /api/v1/guest              {"name":"Ana"}: entrar como invitado. Con "device":true, la clave va en la respuesta
+//	POST   /api/v1/me/password        {"old","new"}
+//	GET    /api/v1/me/games           historial; ?before=ms para seguir
+//	POST   /api/v1/device             una pantalla pide código -> {"code","poll","seconds"}
+//	POST   /api/v1/device/poll        {"poll"} -> {"r":"wait"} o {"r":"ok","token","name"}
+//	GET    /api/v1/me/devices         mis pantallas; POST {"code","name"} vincula, DELETE …/{id} desvincula
+//	GET    /api/v1/games/{id}/pgn     descargar
+//	       /api/v1/admin/…            administración (admin.go)
 //	GET    /api/v1/lobby/events       la lista, en directo (SSE)
 //	POST   /api/v1/games              crear -> {"id":"…"}. {"color":0 azar|1 blancas|2 negras,"minutes":10,"watch":0 nadie|1 usuarios|2 todos,
 //	                                  "users":false,"private":false}
@@ -19,7 +31,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -27,13 +38,14 @@ import (
 	"io/fs"
 	"log"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/reasol-edu/edu-chess/internal/auth"
 	"github.com/reasol-edu/edu-chess/internal/lobby"
 	"github.com/reasol-edu/edu-chess/internal/match"
 	"github.com/reasol-edu/edu-chess/internal/store"
@@ -41,22 +53,31 @@ import (
 
 const (
 	cookieName = "edu-chess"
-	header     = "X-Edu-Chess"        // una página ajena no puede mandarla sin permiso
-	beat       = 10 * time.Second     // latido de las conexiones en directo
-	maxLive    = 8                    // conexiones en directo por persona
-	year       = 365 * 24 * time.Hour //
+	header     = "X-Edu-Chess"    // una página ajena no puede mandarla sin permiso
+	beat       = 10 * time.Second // latido de las conexiones en directo
+	maxLive    = 8                // conexiones en directo por persona
+	year       = 365 * 24 * time.Hour
 )
 
 type Server struct {
-	l      *lobby.Lobby
-	st     *store.Store
-	build  string // huella de la página: si cambia, los navegadores abiertos la recargan
-	files  map[string]file
-	enter  *limiter
-	orders *limiter
-	codes  *limiter
-	live   counter
-	ctx    context.Context
+	l       *lobby.Lobby
+	st      *store.Store
+	version string
+	proxies Proxies
+	build   string // huella de la página: si cambia, los navegadores abiertos la recargan
+	files   map[string]file
+	enter   *limiter // entradas, por dirección
+	logins  *limiter // contraseñas, por cuenta
+	orders  *limiter
+	codes   *limiter
+	live    streams
+	pairs   pairs
+	ctx     context.Context
+
+	setting   sync.Mutex // un cambio de ajustes cada vez; se coge antes que mu
+	mu        sync.Mutex
+	set       store.Settings
+	setupCode string
 }
 
 type file struct {
@@ -65,11 +86,21 @@ type file struct {
 }
 
 // New prepara el servidor. Al cancelarse ctx, se cierran las conexiones en directo.
-func New(ctx context.Context, l *lobby.Lobby, st *store.Store, page fs.FS) (*Server, error) {
-	s := &Server{l: l, st: st, ctx: ctx, files: map[string]file{}, enter: newLimiter(60, 2*time.Second), orders: newLimiter(60, 100*time.Millisecond), codes: newLimiter(40, 2*time.Second),
-		live: counter{n: map[string]int{}}}
+func New(ctx context.Context, l *lobby.Lobby, st *store.Store, page fs.FS, version string, proxies Proxies) (*Server, error) {
+	s := &Server{l: l, st: st, ctx: ctx, version: version, proxies: proxies, files: map[string]file{}, enter: newLimiter(60, 2*time.Second), logins: newLimiter(8, 30*time.Second),
+		orders: newLimiter(60, 100*time.Millisecond), codes: newLimiter(40, 2*time.Second), live: streams{open: map[string]map[chan struct{}]bool{}}, pairs: pairs{open: map[string]*pairing{}}}
+	var err error
+	if s.set, err = st.Settings(); err != nil {
+		return nil, err
+	}
+	l.SetCuts(s.set.Cuts)
+	if yes, err := st.HasAdmin(); err != nil {
+		return nil, err
+	} else if !yes {
+		s.setupCode = auth.Code(6)
+	}
 	all := sha256.New()
-	err := fs.WalkDir(page, ".", func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(page, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -101,7 +132,27 @@ func (s *Server) Handler() http.Handler {
 	x.HandleFunc("/", s.page)
 	x.HandleFunc("GET /api/v1/me", s.me)
 	x.HandleFunc("POST /api/v1/guest", s.guest)
+	x.HandleFunc("POST /api/v1/setup", s.setup)
+	x.HandleFunc("POST /api/v1/session", s.login)
 	x.HandleFunc("DELETE /api/v1/session", s.leave)
+	x.HandleFunc("POST /api/v1/me/password", s.known(s.password))
+	x.HandleFunc("GET /api/v1/me/games", s.who(s.history))
+	x.HandleFunc("POST /api/v1/device", s.pairStart)
+	x.HandleFunc("POST /api/v1/device/poll", s.pairPoll)
+	x.HandleFunc("GET /api/v1/me/devices", s.known(s.devices))
+	x.HandleFunc("POST /api/v1/me/devices", s.known(s.pairAccept))
+	x.HandleFunc("DELETE /api/v1/me/devices/{id}", s.known(s.dropDevice))
+	x.HandleFunc("GET /api/v1/games/{id}/pgn", s.who(s.pgn))
+	x.HandleFunc("GET /api/v1/admin", s.admin(s.adminState))
+	x.HandleFunc("PUT /api/v1/admin/settings", s.admin(s.adminSettings))
+	x.HandleFunc("POST /api/v1/admin/users", s.admin(s.adminAdd))
+	x.HandleFunc("PUT /api/v1/admin/users/{id}", s.admin(s.adminEdit))
+	x.HandleFunc("DELETE /api/v1/admin/users/{id}", s.admin(s.adminDelete))
+	x.HandleFunc("POST /api/v1/admin/users/{id}/password", s.admin(s.adminPassword))
+	x.HandleFunc("POST /api/v1/admin/users/{id}/logout", s.admin(s.adminLogout))
+	x.HandleFunc("DELETE /api/v1/admin/guests", s.admin(s.adminKick))
+	x.HandleFunc("DELETE /api/v1/admin/games/{id}", s.admin(s.adminClose))
+	x.HandleFunc("GET /api/v1/admin/backup", s.admin(s.adminBackup))
 	x.HandleFunc("GET /api/v1/lobby/events", s.who(s.lobbyEvents))
 	x.HandleFunc("POST /api/v1/games", s.who(s.create))
 	x.HandleFunc("GET /api/v1/codes/{code}", s.who(s.code))
@@ -180,8 +231,10 @@ func fail(w http.ResponseWriter, code int, why string) {
 	send(w, code, map[string]string{"error": why})
 }
 
-func read(w http.ResponseWriter, r *http.Request, v any) bool {
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(v) != nil {
+func read(w http.ResponseWriter, r *http.Request, v any) bool { return readMax(w, r, v, 1024) }
+
+func readMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v) != nil {
 		fail(w, 400, "bad_request")
 		return false
 	}
@@ -193,7 +246,8 @@ func (s *Server) lobbyError(w http.ResponseWriter, err error) {
 		code int
 		why  string
 	}{lobby.ErrNotFound: {404, "not_found"}, lobby.ErrTaken: {409, "taken"}, lobby.ErrOwn: {409, "own"}, lobby.ErrBusy: {409, "busy"}, lobby.ErrOptions: {400, "bad_request"},
-		lobby.ErrFull: {503, "full"}, lobby.ErrMany: {409, "many"}, lobby.ErrUsers: {403, "users"}} {
+		lobby.ErrFull: {503, "full"}, lobby.ErrMany: {409, "many"}, lobby.ErrUsers: {403, "users"},
+		store.ErrLogin: {409, "exists"}, store.ErrLastAdmin: {409, "last_admin"}} {
 		if errors.Is(err, e) {
 			fail(w, a.code, a.why)
 			return
@@ -205,19 +259,51 @@ func (s *Server) lobbyError(w http.ResponseWriter, err error) {
 
 // ── Quién es quién ───────────────────────────────────────────────────────
 
-func (s *Server) player(r *http.Request) (match.Player, error) {
-	c, err := r.Cookie(cookieName)
-	if err != nil {
-		return match.Player{}, store.ErrNotFound
+// person es quien hace la petición: un invitado o un usuario.
+type person struct {
+	match.Player
+	user  store.User // vacío si es un invitado
+	token string
+}
+
+func token(r *http.Request) string {
+	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok { // las pantallas
+		return t
 	}
-	return s.st.Guest(c.Value, time.Now())
+	if c, err := r.Cookie(cookieName); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+func (s *Server) person(r *http.Request) (person, error) {
+	p, now := person{token: token(r)}, time.Now()
+	if p.token == "" {
+		return p, store.ErrNotFound
+	}
+	var err error
+	if p.user, _, err = s.st.Session(p.token, now); err == nil {
+		p.Player = p.user.Player()
+		return p, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return p, err
+	}
+	if p.Player, err = s.st.Guest(p.token, now); err != nil {
+		return p, err
+	}
+	if !s.settings().Guests && !s.l.Playing(p.ID) { // ya no se admiten; quien está jugando puede acabar
+		return p, store.ErrNotFound
+	}
+	return p, nil
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, p match.Player)
 
-func (s *Server) who(h handler) http.HandlerFunc {
+// known deja pasar a quien haya entrado; who, además, exige que no tenga pendiente cambiar la contraseña.
+func (s *Server) known(h func(w http.ResponseWriter, r *http.Request, p person)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		p, err := s.player(r)
+		p, err := s.person(r)
 		if errors.Is(err, store.ErrNotFound) {
 			fail(w, 401, "who")
 			return
@@ -234,80 +320,26 @@ func (s *Server) who(h handler) http.HandlerFunc {
 	}
 }
 
-func (s *Server) me(w http.ResponseWriter, r *http.Request) {
-	out := map[string]any{"build": s.build}
-	p, err := s.player(r)
-	if err == nil {
-		out["name"], out["guest"] = p.Name, p.Guest
-	} else if !errors.Is(err, store.ErrNotFound) {
-		s.lobbyError(w, err)
-		return
-	}
-	send(w, 200, out)
-}
-
-func (s *Server) cookie(w http.ResponseWriter, r *http.Request, v string, age time.Duration) {
-	c := &http.Cookie{Name: cookieName, Value: v, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil, MaxAge: int(age.Seconds())}
-	if v == "" {
-		c.MaxAge = -1
-	}
-	http.SetCookie(w, c)
-}
-
-func address(r *http.Request) string {
-	h, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return h
-}
-
-func (s *Server) guest(w http.ResponseWriter, r *http.Request) {
-	var q struct{ Name string }
-	if !read(w, r, &q) {
-		return
-	}
-	name := cleanName(q.Name)
-	if name == "" {
-		fail(w, 400, "name")
-		return
-	}
-	if !s.enter.allow(address(r), time.Now()) {
-		w.Header().Set("Retry-After", "10")
-		fail(w, 429, "slow_down")
-		return
-	}
-	b := make([]byte, 32)
-	rand.Read(b)
-	token := base64.RawURLEncoding.EncodeToString(b)
-	if _, err := s.st.AddGuest(name, token, time.Now()); err != nil {
-		s.lobbyError(w, err)
-		return
-	}
-	s.cookie(w, r, token, year)
-	send(w, 200, map[string]any{"name": name, "guest": true})
-}
-
-func (s *Server) leave(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(cookieName); err == nil {
-		if err := s.st.DropGuest(c.Value); err != nil {
-			s.lobbyError(w, err)
+func (s *Server) who(h handler) http.HandlerFunc {
+	return s.known(func(w http.ResponseWriter, r *http.Request, p person) {
+		if p.user.Change {
+			fail(w, 403, "change")
 			return
 		}
-	}
-	s.cookie(w, r, "", 0)
-	send(w, 200, map[string]string{"r": "ok"})
+		h(w, r, p.Player)
+	})
 }
 
 // ── En directo ───────────────────────────────────────────────────────────
 
 // stream manda un mensaje cada vez que `news` avisa, y un latido si no hay nada. next devuelve nil para acabar.
 func (s *Server) stream(w http.ResponseWriter, r *http.Request, who string, news <-chan struct{}, next func() any) {
-	if !s.live.take(who, maxLive) {
+	cut, free, ok := s.live.take(who, maxLive)
+	if !ok {
 		fail(w, 429, "tabs")
 		return
 	}
-	defer s.live.free(who)
+	defer free()
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("X-Accel-Buffering", "no") // que nginx no lo retenga
@@ -337,6 +369,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, who string, news
 		case <-r.Context().Done():
 			return
 		case <-s.ctx.Done():
+			return
+		case <-cut:
 			return
 		case <-news:
 			if !msg() {
@@ -389,6 +423,10 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, p match.Player) 
 	if q.Users {
 		o.Play = match.Users
 	}
+	if p.Guest && !s.settings().Guests { // solo está para acabar la suya
+		fail(w, 403, "no_guests")
+		return
+	}
 	id, err := s.l.Create(p, o, q.Private)
 	if errors.Is(err, lobby.ErrBusy) {
 		send(w, 409, map[string]string{"error": "busy", "id": id})
@@ -410,9 +448,8 @@ func (s *Server) done(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) code(w http.ResponseWriter, r *http.Request, p match.Player) {
-	if !s.codes.allow(address(r), time.Now()) {
-		w.Header().Set("Retry-After", "10")
-		fail(w, 429, "slow_down")
+	if !s.codes.allow(s.address(r), time.Now()) {
+		s.slow(w)
 		return
 	}
 	id, err := s.l.ByCode(r.PathValue("code"))
@@ -424,6 +461,10 @@ func (s *Server) code(w http.ResponseWriter, r *http.Request, p match.Player) {
 }
 
 func (s *Server) join(w http.ResponseWriter, r *http.Request, p match.Player) {
+	if p.Guest && !s.settings().Guests {
+		fail(w, 403, "no_guests")
+		return
+	}
 	s.done(w, s.l.Join(p, r.PathValue("id")))
 }
 

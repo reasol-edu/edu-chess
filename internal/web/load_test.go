@@ -19,9 +19,9 @@ func TestLoad(t *testing.T) {
 	}
 	_, enter := start(t)
 	const pairs = 200
-	var people [pairs][2]*person
+	var people [pairs][2]*browser
 	for i := range people {
-		people[i] = [2]*person{enter("Ana"), enter("Luis")}
+		people[i] = [2]*browser{enter("Ana"), enter("Luis")}
 	}
 	var mu sync.Mutex
 	var took []time.Duration
